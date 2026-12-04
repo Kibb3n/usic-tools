@@ -544,6 +544,45 @@
                 }
             }, [gameState.selectedAlbums, gameState.stage]);
 
+            // While playing, two random albums from the pool (never the answer's) seed the background
+            const poolArtwork = useMemo(() => {
+                const target = gameState.targetSong;
+                if (!target) return [];
+                const byAlbum = new Map();
+                for (const song of gameState.allSongs) {
+                    if (song.albumId !== target.albumId && song.artwork && !byAlbum.has(song.albumId)) byAlbum.set(song.albumId, song.artwork);
+                }
+                const arts = [...byAlbum.values()];
+                for (let i = arts.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [arts[i], arts[j]] = [arts[j], arts[i]];
+                }
+                return [arts[0] || null, arts[1] || null];
+            }, [gameState.targetSong, gameState.allSongs]);
+
+            // Background while playing: pool albums at first, then the covers of your last two
+            // guesses, and the answer's cover once it's revealed
+            useEffect(() => {
+                if (gameState.stage !== 'playing' || !gameState.targetSong) return;
+                const target = gameState.targetSong;
+                const guessArt = gameState.guesses.map(g => g.song.artwork);
+                let arts;
+                if (gameState.gameOver && (gameState.won || showAnswer)) {
+                    const other = guessArt.filter(a => a !== target.artwork).pop() || poolArtwork[0];
+                    arts = [target.artwork, other];
+                } else {
+                    arts = [...poolArtwork, ...guessArt].slice(-2);
+                }
+                const colorFor = async (url) => {
+                    if (!url) return getRandomColor();
+                    if (!colorCache.current[url]) colorCache.current[url] = await extractDominantColor(url);
+                    return colorCache.current[url];
+                };
+                let cancelled = false;
+                Promise.all(arts.map(colorFor)).then(colors => { if (!cancelled) setBgColors(colors); });
+                return () => { cancelled = true; };
+            }, [gameState.stage, gameState.targetSong, gameState.guesses, gameState.gameOver, gameState.won, showAnswer, poolArtwork]);
+
             // Filter songs based on current guess - optimized with useMemo
             const filteredSongs = useMemo(() => {
                 if (!currentGuess.trim() || gameState.stage !== 'playing') return [];
@@ -993,7 +1032,6 @@
                         won: false
                     }));
 
-                    setBgColors([getRandomColor(), getRandomColor()]);
                     setShowAnswer(false);
 
                     saveRecentGame({ artists, albums });
@@ -1097,9 +1135,7 @@
                     gameOver: false,
                     won: false
                 }));
-                setBgColors([getRandomColor(), getRandomColor()]);
                 setShowAnswer(false);
-                colorCache.current = {};
             };
 
             const startOver = () => {
@@ -1341,9 +1377,10 @@
                             {(gameState.stage === 'playing' || gameState.gameOver) && (
                                 <button
                                     onClick={startOver}
-                                    className="px-3 py-1.5 text-sm text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+                                    className="flex items-center gap-1.5 pl-2 pr-3 py-1.5 text-sm text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                                 >
-                                    Start Over
+                                    <ArrowLeft className="w-4 h-4" />
+                                    Back
                                 </button>
                             )}
                         </div>
@@ -1923,13 +1960,13 @@
                                     {!gameState.gameOver ? (
                                         <div className="max-w-xl mx-auto space-y-3">
                                             <div className="relative">
-                                                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-white/40 pointer-events-none" />
+                                                <Search className="absolute z-10 left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-white/40 pointer-events-none" />
                                                 <input
                                                     type="text"
                                                     value={currentGuess}
                                                     onChange={(e) => setCurrentGuess(e.target.value)}
                                                     placeholder="Type a song name..."
-                                                    className="w-full pl-12 pr-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
+                                                    className="w-full pl-12 pr-5 py-3 bg-black/50 backdrop-blur-xl border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                                     autoFocus
                                                     disabled={isSubmittingGuess}
                                                 />
@@ -1981,7 +2018,7 @@
                                             </div>
                                         </div>
                                     ) : (
-                                        <div className={`rounded-2xl p-5 border ${gameState.won ? 'bg-green-500/15 border-green-500/40' : 'bg-red-500/15 border-red-500/40'}`}>
+                                        <div className={`rounded-2xl p-5 border backdrop-blur-2xl shadow-2xl ${gameState.won ? 'bg-green-950/80 border-green-500/40' : 'bg-red-950/80 border-red-500/40'}`}>
                                             <div className="flex items-center gap-4">
                                                 {revealAnswer && (
                                                     <img src={target.artwork} alt="" className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg object-cover flex-shrink-0" />
@@ -2005,14 +2042,14 @@
                                             <div className="flex gap-3 mt-5">
                                                 <button
                                                     onClick={copyToClipboard}
-                                                    className={`flex-1 px-5 py-3 ${copied ? 'bg-green-500/30 border-green-500/50' : 'bg-white/10 border-white/20'} hover:bg-white/20 text-white rounded-xl font-semibold border flex items-center justify-center gap-2 transition-all`}
+                                                    className={`flex-1 px-3 sm:px-5 py-3 whitespace-nowrap ${copied ? 'bg-green-500/30 border-green-500/50' : 'bg-white/10 border-white/20'} hover:bg-white/20 text-white rounded-xl font-semibold border flex items-center justify-center gap-2 transition-all`}
                                                 >
-                                                    <Copy className="w-5 h-5" />
+                                                    <Copy className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0" />
                                                     {copied ? 'Copied' : 'Share Result'}
                                                 </button>
                                                 <button
                                                     onClick={playAgain}
-                                                    className="flex-1 px-5 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold"
+                                                    className="flex-1 px-3 sm:px-5 py-3 whitespace-nowrap bg-white text-black hover:bg-gray-100 rounded-xl font-semibold"
                                                 >
                                                     Play Again
                                                 </button>
@@ -2020,7 +2057,7 @@
                                         </div>
                                     )}
 
-                                    <div className="bg-white/5 backdrop-blur-2xl rounded-2xl p-3 sm:p-4 border border-white/10 space-y-2">
+                                    <div className="bg-black/70 backdrop-blur-2xl rounded-2xl p-3 sm:p-4 border border-white/10 space-y-2 shadow-2xl">
                                         <div className="flex items-end gap-3 px-1 text-[11px] uppercase tracking-wider text-white/40 font-medium">
                                             <span className="hidden sm:block flex-1">Song</span>
                                             <div className={`grid ${tileCols} gap-1.5 w-full sm:w-auto text-center`}>
