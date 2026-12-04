@@ -413,6 +413,22 @@
             line-height: 1.25;
         }
     </style>
+    <script>
+        // Missing album art: swap the browser's broken-image icon for a quiet placeholder.
+        (function () {
+            var placeholder = 'data:image/svg+xml,' + encodeURIComponent(
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>" +
+                "<rect width='100' height='100' fill='#1c1c1c'/>" +
+                "<path d='M43 64V37l22-5v27' fill='none' stroke='#4a4a4a' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/>" +
+                "<circle cx='37' cy='64' r='7' fill='#4a4a4a'/><circle cx='59' cy='59' r='7' fill='#4a4a4a'/></svg>");
+            document.addEventListener('error', function (e) {
+                var img = e.target;
+                if (img.tagName !== 'IMG' || img.dataset.fallback) return;
+                img.dataset.fallback = '1';
+                img.src = placeholder;
+            }, true);
+        })();
+    </script>
 </head>
 
 <body>
@@ -2848,12 +2864,12 @@
                                 </a>
                             </div>
 
-                            <div className="flex flex-wrap gap-2 items-center">
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                                 {/* Charts Dropdown */}
                                 <div className="relative" ref={chartsMenuRef}>
                                     <button
                                         onClick={() => setShowChartsMenu(!showChartsMenu)}
-                                        className={`px-3 md:px-4 py-2 text-white rounded-lg border flex items-center gap-2 transition-colors ${showChartsMenu ? 'bg-white/20 border-white/30' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
+                                        className={`px-2.5 sm:px-3 md:px-4 py-2 text-white rounded-lg border flex items-center gap-2 transition-colors ${showChartsMenu ? 'bg-white/20 border-white/30' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
                                     >
                                         <Layers className="w-4 h-4" />
                                         <span className="hidden sm:inline text-sm font-medium">{charts[currentChartId]?.name || 'Charts'}</span>
@@ -2959,7 +2975,7 @@
                                     )}
                                 </div>
 
-                                <div className="h-6 w-px bg-white/10 mx-1"></div>
+                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
 
                                 <button
                                     onClick={undo}
@@ -2978,12 +2994,12 @@
                                     <Redo className="w-4 h-4" />
                                 </button>
 
-                                <div className="h-6 w-px bg-white/10 mx-1"></div>
+                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
 
                                 <button
                                     id="export-btn"
                                     onClick={exportAsImage}
-                                    className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                     title="Save as Image"
                                 >
                                     <Photo className="w-4 h-4" />
@@ -2991,20 +3007,20 @@
                                 </button>
                                 <button
                                     onClick={exportData}
-                                    className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors"
+                                    className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors"
                                     title="Export chart data"
                                 >
                                     <Upload className="w-4 h-4" />
                                     <span className="hidden sm:inline">Export</span>
                                 </button>
-                                <label className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 cursor-pointer transition-colors" title="Import chart data">
+                                <label className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 cursor-pointer transition-colors" title="Import chart data">
                                     <Download className="w-4 h-4" />
                                     <span className="hidden sm:inline">Import</span>
                                     <input type="file" accept=".json" onChange={importData} className="hidden" />
                                 </label>
                                 <button
                                     onClick={() => setShowConfirm(true)}
-                                    className="px-3 md:px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-white rounded-lg border border-red-500/50 flex items-center gap-2 transition-colors"
+                                    className="px-2.5 sm:px-3 md:px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-white rounded-lg border border-red-500/50 flex items-center gap-2 transition-colors"
                                 >
                                     <Trash className="w-4 h-4" />
                                     <span className="hidden sm:inline">Clear</span>
@@ -3013,10 +3029,10 @@
                         </div>
 
                         <div className="p-4 md:p-6 max-w-7xl mx-auto">
-                            <div className={`grid gap-4 md:gap-6 transition-all duration-300 items-start ${leftPanelCollapsed ? 'lg:grid-cols-[48px_1fr]' : 'lg:grid-cols-[320px_1fr]'}`}>
+                            <div className={`grid grid-cols-1 gap-4 md:gap-6 transition-all duration-300 items-start ${leftPanelCollapsed ? 'lg:grid-cols-[48px_1fr]' : 'lg:grid-cols-[320px_1fr]'}`}>
 
                                 {/* Left Panel with Tabs */}
-                                <div className="space-y-4 transition-all duration-300 sticky top-20">
+                                <div className="space-y-4 transition-all duration-300 min-w-0 lg:sticky lg:top-20">
                                     {leftPanelCollapsed && (
                                         <button
                                             onClick={() => setLeftPanelCollapsed(false)}
@@ -3868,9 +3884,9 @@
         ReactDOM.render(<TopstersMode />, document.getElementById('root'));
     </script>
     <!-- Help Button -->
-    <button id="helpBtn"
+    <button id="helpBtn" aria-label="Help" title="Help"
         onclick="document.getElementById('helpModal').classList.remove('hidden'); document.body.style.overflow='hidden'; window.openHelpInit('helpModal','helpSearch');"
-        class="fixed bottom-6 right-6 w-12 h-12 flex items-center justify-center rounded-full z-40 transition-all duration-300 hover:scale-110 active:scale-95"
+        class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
         style="background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(20px); box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
         <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

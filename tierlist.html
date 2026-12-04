@@ -339,6 +339,17 @@
             flex-direction: column;
         }
 
+        @media (max-width: 767px) {
+            .sidebar-panel {
+                position: static;
+                max-height: none;
+            }
+
+            .sidebar-resize-handle {
+                display: none !important;
+            }
+        }
+
         .sidebar-scroll {
             overflow-y: auto;
             flex: 1;
@@ -465,6 +476,22 @@
             overflow: visible;
         }
     </style>
+    <script>
+        // Missing album art: swap the browser's broken-image icon for a quiet placeholder.
+        (function () {
+            var placeholder = 'data:image/svg+xml,' + encodeURIComponent(
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>" +
+                "<rect width='100' height='100' fill='#1c1c1c'/>" +
+                "<path d='M43 64V37l22-5v27' fill='none' stroke='#4a4a4a' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/>" +
+                "<circle cx='37' cy='64' r='7' fill='#4a4a4a'/><circle cx='59' cy='59' r='7' fill='#4a4a4a'/></svg>");
+            document.addEventListener('error', function (e) {
+                var img = e.target;
+                if (img.tagName !== 'IMG' || img.dataset.fallback) return;
+                img.dataset.fallback = '1';
+                img.src = placeholder;
+            }, true);
+        })();
+    </script>
 </head>
 
 <body>
@@ -588,6 +615,14 @@
             const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
             const [unrankedInSidebar, setUnrankedInSidebar] = useState(false);
             const [sidebarTab, setSidebarTab] = useState('search');
+            // Phones: stack the sidebar above the tier list instead of side by side.
+            const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 767px)').matches);
+            useEffect(() => {
+                const mq = window.matchMedia('(max-width: 767px)');
+                const onChange = (e) => setIsNarrow(e.matches);
+                mq.addEventListener('change', onChange);
+                return () => mq.removeEventListener('change', onChange);
+            }, []);
             const [sidebarWidth, setSidebarWidth] = useState(() => {
                 const saved = parseInt(localStorage.getItem('tierlist_sidebarWidth'), 10);
                 return (!isNaN(saved) && saved >= 200 && saved <= 600) ? saved : 320;
@@ -2073,12 +2108,12 @@
                                     <h1 className="text-2xl md:text-3xl font-bold text-white drop-shadow-lg">µsic tools</h1>
                                 </a>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                                 {/* ── Charts Dropdown ── */}
                                 <div className="relative" ref={chartsMenuRef}>
                                     <button
                                         onClick={() => setShowChartsMenu(v => !v)}
-                                        className={`px-3 md:px-4 py-2 text-white rounded-lg border flex items-center gap-2 transition-colors ${showChartsMenu ? 'bg-white/20 border-white/30' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
+                                        className={`px-2.5 sm:px-3 md:px-4 py-2 text-white rounded-lg border flex items-center gap-2 transition-colors ${showChartsMenu ? 'bg-white/20 border-white/30' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
                                     >
                                         <Layers className="w-4 h-4" />
                                         <span className="hidden sm:inline text-sm font-medium max-w-[120px] truncate">{charts[currentChartId]?.name || 'Lists'}</span>
@@ -2149,16 +2184,16 @@
                                     )}
                                 </div>
 
-                                <div className="h-6 w-px bg-white/10 mx-1"></div>
+                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
 
-                                <button onClick={undo} disabled={historyIndex <= 0} className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Undo (Ctrl+Z)">
+                                <button onClick={undo} disabled={historyIndex <= 0} className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Undo (Ctrl+Z)">
                                     <RotateCcw className="w-4 h-4" />
                                 </button>
-                                <button onClick={redo} disabled={historyIndex >= history.length - 1} className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Redo">
+                                <button onClick={redo} disabled={historyIndex >= history.length - 1} className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Redo">
                                     <RotateCcw className="w-4 h-4 transform scale-x-[-1]" />
                                 </button>
 
-                                <div className="h-6 w-px bg-white/10 mx-1"></div>
+                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
 
                                 <div className={`mode-switch ${songsMode ? 'songs' : ''}`} onClick={toggleSongsMode}>
                                     <div className="mode-switch-slider"></div>
@@ -2166,19 +2201,19 @@
                                     <span className="mode-label right">Songs</span>
                                 </div>
 
-                                <div className="h-6 w-px bg-white/10 mx-1"></div>
+                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
 
-                                <button onClick={exportAsImage} className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors" title="Save as Image">
+                                <button onClick={exportAsImage} className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors" title="Save as Image">
                                     <Photo className="w-4 h-4" /><span className="hidden sm:inline">Image</span>
                                 </button>
-                                <button onClick={exportData} className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors" title="Export data">
+                                <button onClick={exportData} className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors" title="Export data">
                                     <Upload className="w-4 h-4" /><span className="hidden sm:inline">Export</span>
                                 </button>
-                                <label className="px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 cursor-pointer transition-colors" title="Import data">
+                                <label className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 cursor-pointer transition-colors" title="Import data">
                                     <Download className="w-4 h-4" /><span className="hidden sm:inline">Import</span>
                                     <input type="file" accept=".json" onChange={importData} className="hidden" />
                                 </label>
-                                <button onClick={() => setShowConfirm(true)} className="px-3 md:px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-white rounded-lg border border-red-500/50 flex items-center gap-2 transition-colors">
+                                <button onClick={() => setShowConfirm(true)} className="px-2.5 sm:px-3 md:px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-white rounded-lg border border-red-500/50 flex items-center gap-2 transition-colors">
                                     <Trash className="w-4 h-4" /><span className="hidden sm:inline">Clear</span>
                                 </button>
                             </div>
@@ -2186,7 +2221,7 @@
 
                         {/* Main layout */}
                         <div className="px-4 md:px-6 pb-0">
-                            <div className="grid gap-4 md:gap-5 transition-none" style={{ gridTemplateColumns: (showFullSidebar || showUnrankedLeft) ? `${sidebarWidth}px 1fr` : '48px 1fr' }}>
+                            <div className="grid gap-4 md:gap-5 transition-none" style={{ gridTemplateColumns: isNarrow ? 'minmax(0, 1fr)' : (showFullSidebar || showUnrankedLeft) ? `${sidebarWidth}px minmax(0, 1fr)` : '48px minmax(0, 1fr)' }}>
 
                                 {/* ── LEFT SIDEBAR ── */}
                                 <div className="sidebar-wrapper">
@@ -2604,9 +2639,9 @@
     </script>
 
     <!-- Help Button -->
-    <button id="helpBtn"
+    <button id="helpBtn" aria-label="Help" title="Help"
         onclick="document.getElementById('helpModal').classList.remove('hidden');document.body.style.overflow='hidden';window.openHelpInit('helpModal','helpSearch');"
-        class="fixed bottom-6 right-6 w-12 h-12 flex items-center justify-center rounded-full z-40 transition-all duration-300 hover:scale-110 active:scale-95"
+        class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
         style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);backdrop-filter:blur(20px);box-shadow:0 4px 20px rgba(0,0,0,0.3);">
         <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"

@@ -139,6 +139,22 @@
             scroll-snap-align: start;
         }
     </style>
+    <script>
+        // Missing album art: swap the browser's broken-image icon for a quiet placeholder.
+        (function () {
+            var placeholder = 'data:image/svg+xml,' + encodeURIComponent(
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>" +
+                "<rect width='100' height='100' fill='#1c1c1c'/>" +
+                "<path d='M43 64V37l22-5v27' fill='none' stroke='#4a4a4a' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/>" +
+                "<circle cx='37' cy='64' r='7' fill='#4a4a4a'/><circle cx='59' cy='59' r='7' fill='#4a4a4a'/></svg>");
+            document.addEventListener('error', function (e) {
+                var img = e.target;
+                if (img.tagName !== 'IMG' || img.dataset.fallback) return;
+                img.dataset.fallback = '1';
+                img.src = placeholder;
+            }, true);
+        })();
+    </script>
 </head>
 
 <body class="bg-black text-white">
@@ -1257,9 +1273,9 @@
                     )}
 
                     <div className="relative z-10">
-                        <div className="flex justify-between items-center pt-8 px-8">
+                        <div className="flex justify-between items-center gap-3 pt-6 px-4 sm:pt-8 sm:px-8">
                             <a href="/" className="text-center hover:opacity-80 transition-opacity">
-                                <h1 className="text-3xl font-bold text-white drop-shadow-lg">μsic tools</h1>
+                                <h1 className="text-2xl sm:text-3xl font-bold text-white drop-shadow-lg whitespace-nowrap">µsic tools</h1>
                             </a>
 
                             {(gameState.stage === 'playing' || gameState.gameOver) && (
@@ -1272,7 +1288,7 @@
                             )}
                         </div>
 
-                        <div className="p-8 max-w-7xl mx-auto">
+                        <div className="p-4 sm:p-8 max-w-7xl mx-auto">
                             {gameState.stage === 'recentGames' && (
                                 <div className="mt-2">
                                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -1286,7 +1302,7 @@
 
                                                 {stats.gamesPlayed > 0 && (
                                                     <div className="space-y-4">
-                                                        <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40 text-center">Your Stats</h3>
+                                                        <h3 className="text-sm font-medium text-white/50 text-center">Your stats</h3>
                                                         <div className="grid grid-cols-2 gap-3 text-center">
                                                             <div className="bg-white/10 rounded-lg p-3">
                                                                 <div className="text-2xl font-bold text-white">{stats.gamesPlayed}</div>
@@ -1317,7 +1333,7 @@
                                                         )}
 
                                                         <div>
-                                                            <h4 className="text-[13px] font-semibold uppercase tracking-widest text-white/40 mb-2">Guess Distribution</h4>
+                                                            <h4 className="text-sm font-medium text-white/50 mb-2">Guess distribution</h4>
                                                             {(() => {
                                                                 const maxCount = Math.max(...stats.guessDistribution, 1);
                                                                 return stats.guessDistribution.map((count, idx) => (
@@ -1355,7 +1371,7 @@
                                                             onClick={togglePinnedCollapsed}
                                                             className="flex items-center justify-between w-full mb-3 hover:opacity-80 transition-opacity"
                                                         >
-                                                            <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40">Saved Games ({pinnedGames.length})</h3>
+                                                            <h3 className="text-sm font-medium text-white/50">Saved games ({pinnedGames.length})</h3>
                                                             <ChevronDown className={`w-5 h-5 text-white transition-transform ${pinnedCollapsed ? '' : 'rotate-180'}`} />
                                                         </button>
 
@@ -1386,7 +1402,7 @@
                                                             onClick={toggleRecentCollapsed}
                                                             className="flex items-center justify-between w-full mb-3 hover:opacity-80 transition-opacity"
                                                         >
-                                                            <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40">Recent Games</h3>
+                                                            <h3 className="text-sm font-medium text-white/50">Recent games</h3>
                                                             <ChevronDown className={`w-5 h-5 text-white transition-transform ${recentCollapsed ? '' : 'rotate-180'}`} />
                                                         </button>
 
@@ -1411,7 +1427,7 @@
                                                 )}
 
                                                 <div className="space-y-4">
-                                                    <label className="block text-[13px] font-semibold uppercase tracking-widest text-white/40">Search for an Artist</label>
+                                                    <label className="block text-sm font-medium text-white/50">Search for an artist</label>
                                                     <div className="flex gap-3">
                                                         <input
                                                             type="text"
@@ -1441,7 +1457,7 @@
 
                                                 {searchState.suggestions.length > 0 && (
                                                     <div className="space-y-3 mt-6">
-                                                        <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40">Select an artist ({searchState.suggestions.length} results):</h3>
+                                                        <h3 className="text-sm font-medium text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
                                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                                             {paginatedSuggestions.map((artist) => (
                                                                 <button
@@ -1570,7 +1586,7 @@
 
                                         if (selectedArtistTab === -1) {
                                             // "All" tab - show all albums from all artists
-                                            tabTitle = 'All Artists';
+                                            tabTitle = 'All artists';
                                             gameState.selectedArtists.forEach(artist => {
                                                 const artistAlbums = gameState.artistAlbums[artist.artistId] || [];
                                                 albums = [...albums, ...artistAlbums];
@@ -1590,7 +1606,7 @@
                                         return (
                                             <div className="mb-20">
                                                 <div className="flex items-center justify-between mb-3">
-                                                    <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40">{tabTitle}</h3>
+                                                    <h3 className="text-sm font-medium text-white/50">{tabTitle}</h3>
                                                     <div className="flex gap-2">
                                                         <button
                                                             onClick={selectAllAlbumsForTab}
@@ -1651,7 +1667,7 @@
 
                                         {/* Currently added artists chips */}
                                         <div className="mb-6">
-                                            <p className="text-[13px] font-semibold uppercase tracking-widest text-white/40 mb-3">Already added</p>
+                                            <p className="text-sm font-medium text-white/50 mb-3">Already added</p>
                                             <div className="flex flex-wrap gap-2">
                                                 {gameState.selectedArtists.map((artist, idx) => (
                                                     <div key={artist.artistId} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium"
@@ -1699,7 +1715,7 @@
 
                                         {searchState.suggestions.length > 0 && (
                                             <div className="space-y-3 mt-6">
-                                                <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40">Select an artist ({searchState.suggestions.length} results):</h3>
+                                                <h3 className="text-sm font-medium text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                                     {paginatedSuggestions.map((artist) => (
                                                         <button
@@ -1884,7 +1900,7 @@
 
                                         {gameState.guesses.length > 0 && (
                                             <div className="mt-8">
-                                                <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40 mb-4">Your guesses</h3>
+                                                <h3 className="text-sm font-medium text-white/50 mb-4">Your guesses</h3>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                                                 {gameState.guesses.map((guess, idx) => (
                                                     <div key={idx} className="bg-white/10 rounded-xl p-4 border border-white/20">
@@ -1965,9 +1981,9 @@
     </button>
 
     <!-- Help Button -->
-    <button id="helpBtn"
+    <button id="helpBtn" aria-label="Help" title="Help"
         onclick="document.getElementById('helpModal').classList.remove('hidden'); document.body.style.overflow='hidden'; window.openHelpInit('helpModal','helpSearch');"
-        class="fixed bottom-6 right-6 w-12 h-12 flex items-center justify-center rounded-full z-40 transition-all duration-300 hover:scale-110 active:scale-95"
+        class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
         style="background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(20px); box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
         <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
