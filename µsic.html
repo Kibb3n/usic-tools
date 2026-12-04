@@ -288,8 +288,8 @@
     <!-- Beta Modal -->
     <div id="betaModal" class="fixed inset-0 z-[100] hidden modal-backdrop">
         <div class="absolute inset-0 bg-black/60 backdrop-blur-sm" onclick="closeBeta()"></div>
-        <div class="absolute top-1/2 left-1/2 modal-content w-full max-w-sm" style="transform: translate(-50%, -50%);">
-            <div class="bg-zinc-900 border border-white/10 rounded-2xl p-6 shadow-2xl">
+        <div class="absolute top-1/2 left-1/2 modal-content w-full max-w-sm px-4 sm:px-0" style="transform: translate(-50%, -50%);">
+            <div class="bg-zinc-900 border border-white/10 rounded-2xl p-6 shadow-2xl overflow-y-auto" style="max-height: 85vh;">
                 <div class="flex items-center justify-between mb-4">
                     <div class="flex items-center gap-2">
                         <svg class="w-5 h-5 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -305,6 +305,55 @@
                 </div>
                 <p class="text-gray-300 text-sm leading-relaxed">this site is still in early development — things might break, look weird, or not work as expected.</p>
                 <p class="text-gray-300 text-sm leading-relaxed mt-3">if you spot any bugs, please report them using the <span class="text-gray-100 font-semibold">report a bug</span> button on the homepage.</p>
+
+                <!-- Experimental: RYM ratings import -->
+                <details id="rymDetails" class="mt-5 group rounded-xl border border-white/10 bg-white/[0.03]">
+                    <summary class="flex items-center justify-between gap-2 px-4 py-3 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+                        <span class="flex items-center gap-2">
+                            <span class="text-[10px] font-semibold uppercase tracking-widest text-amber-300/80 border border-amber-300/30 rounded-full px-2 py-0.5">experimental</span>
+                            <span class="text-sm font-semibold text-white">rym import</span>
+                        </span>
+                        <svg class="w-4 h-4 text-gray-400 transition-transform group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                        </svg>
+                    </summary>
+                    <div class="px-4 pb-4 space-y-3">
+                        <p class="text-gray-300 text-sm leading-relaxed">import your rateyourmusic ratings and the ranker and guesser will recommend your highest-rated and reviewed albums and artists.</p>
+
+                        <div id="rymEmpty" class="space-y-3">
+                            <div>
+                                <p class="text-xs text-gray-400 mb-1.5">how to get your file</p>
+                                <ol class="list-decimal list-inside space-y-1 text-gray-300 text-sm leading-relaxed">
+                                    <li>log in to <a href="https://rateyourmusic.com" target="_blank" rel="noopener noreferrer" class="text-white underline">rateyourmusic.com</a></li>
+                                    <li>open your profile page</li>
+                                    <li>scroll to the bottom and click the export link for your ratings (pick the one that includes reviews)</li>
+                                    <li>upload the .csv file it downloads here</li>
+                                </ol>
+                            </div>
+                            <label class="block w-full py-2 rounded-xl text-sm font-semibold text-white text-center cursor-pointer transition-colors bg-white/10 hover:bg-white/15 border border-white/15">
+                                choose csv file
+                                <input id="rymFile" type="file" accept=".csv,text/csv" class="hidden" onchange="importRym(this)">
+                            </label>
+                        </div>
+
+                        <div id="rymLoaded" class="hidden space-y-3">
+                            <div class="rounded-lg bg-white/5 border border-white/10 px-3 py-2.5">
+                                <p id="rymSummary" class="text-white text-sm font-medium"></p>
+                                <p id="rymDate" class="text-gray-400 text-xs mt-0.5"></p>
+                            </div>
+                            <div class="flex gap-2">
+                                <label class="flex-1 py-2 rounded-xl text-sm font-semibold text-white text-center cursor-pointer transition-colors bg-white/10 hover:bg-white/15 border border-white/15">
+                                    replace file
+                                    <input type="file" accept=".csv,text/csv" class="hidden" onchange="importRym(this)">
+                                </label>
+                                <button onclick="removeRym()" class="flex-1 py-2 rounded-xl text-sm font-semibold text-gray-300 transition-colors bg-white/5 hover:bg-red-500/20 hover:text-red-200 border border-white/10">remove</button>
+                            </div>
+                        </div>
+
+                        <p id="rymError" class="hidden text-xs text-red-300" role="alert"></p>
+                        <p class="text-gray-500 text-xs leading-relaxed">your file stays in this browser. nothing is uploaded anywhere.</p>
+                    </div>
+                </details>
                 <button onclick="closeBeta()" class="mt-5 w-full py-2 rounded-xl text-sm font-semibold text-white transition-all"
                     style="background: linear-gradient(135deg, rgba(120,120,120,0.4), rgba(90,90,90,0.25)); border: 1px solid rgba(150,150,150,0.4);"
                     onmouseover="this.style.background='linear-gradient(135deg, rgba(160,160,160,0.5), rgba(120,120,120,0.35))'"
@@ -861,6 +910,126 @@
             document.getElementById('betaModal').classList.add('hidden');
             document.body.style.overflow = 'auto';
         }
+
+        // ── Experimental: RYM ratings import ─────────────────────────────────
+        // Parses the CSV that RateYourMusic exports and keeps a compact copy in
+        // localStorage ('rymImport'), which the ranker and guesser read:
+        //   { importedAt, albums: [{ artist, title, year, rating (1-10), reviewed }] }
+        const RYM_STORAGE = 'rymImport';
+
+        function parseCsv(text) {
+            const rows = [];
+            let row = [], field = '', quoted = false;
+            for (let i = 0; i < text.length; i++) {
+                const c = text[i];
+                if (quoted) {
+                    if (c === '"') {
+                        if (text[i + 1] === '"') { field += '"'; i++; } else quoted = false;
+                    } else field += c;
+                } else if (c === '"') quoted = true;
+                else if (c === ',') { row.push(field); field = ''; }
+                else if (c === '\n' || c === '\r') {
+                    if (c === '\r' && text[i + 1] === '\n') i++;
+                    row.push(field); rows.push(row); row = []; field = '';
+                } else field += c;
+            }
+            if (field || row.length) { row.push(field); rows.push(row); }
+            return rows.filter(r => r.some(f => f.trim()));
+        }
+
+        // RYM's export can contain HTML entities such as &amp;
+        function decodeEntities(s) {
+            const el = document.createElement('textarea');
+            el.innerHTML = s;
+            return el.value;
+        }
+
+        function parseRymCsv(text) {
+            const rows = parseCsv(text.replace(/^﻿/, ''));
+            if (rows.length < 2) return null;
+            const header = rows[0].map(h => h.trim().toLowerCase());
+            const col = (...names) => header.findIndex(h => names.includes(h));
+            const iTitle = col('title');
+            const iRating = col('rating');
+            const iFirst = col('first name');
+            const iLast = col('last name');
+            const iArtist = col('artist');
+            const iReview = col('review');
+            const iDate = col('release_date', 'release date');
+            const iFirstLoc = col('first name localized');
+            const iLastLoc = col('last name localized');
+            if (iTitle < 0 || iRating < 0 || (iLast < 0 && iArtist < 0)) return null;
+
+            const cell = (r, i) => (i >= 0 && r[i] ? decodeEntities(r[i].trim()) : '');
+            const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+            // The same album can appear once per owned release; keep one entry with the best rating
+            const byKey = new Map();
+            for (const r of rows.slice(1)) {
+                const title = cell(r, iTitle);
+                // Prefer the localized (usually romanized) name, which is what iTunes tends to list
+                const loc = [cell(r, iFirstLoc), cell(r, iLastLoc)].filter(Boolean).join(' ');
+                let artist = loc || (iArtist >= 0 ? cell(r, iArtist) : [cell(r, iFirst), cell(r, iLast)].filter(Boolean).join(' '));
+                // "Beatles, The" -> "The Beatles"
+                artist = artist.replace(/^(.*), (the|a|an)$/i, '$2 $1');
+                const rating = parseFloat(cell(r, iRating)) || 0;
+                const reviewed = cell(r, iReview).length > 0;
+                if (!title || !artist || (!rating && !reviewed)) continue;
+                const year = parseInt((cell(r, iDate).match(/\d{4}/) || [])[0], 10) || null;
+                const key = norm(artist) + '|' + norm(title);
+                const prev = byKey.get(key);
+                if (!prev) { byKey.set(key, { artist, title, year, rating, reviewed }); continue; }
+                prev.reviewed = prev.reviewed || reviewed;
+                if (rating > prev.rating) Object.assign(prev, { title, year, rating });
+            }
+            return [...byKey.values()];
+        }
+
+        function renderRym() {
+            let data = null;
+            try { data = JSON.parse(localStorage.getItem(RYM_STORAGE) || 'null'); } catch (_) { }
+            const loaded = !!(data && Array.isArray(data.albums) && data.albums.length);
+            document.getElementById('rymEmpty').classList.toggle('hidden', loaded);
+            document.getElementById('rymLoaded').classList.toggle('hidden', !loaded);
+            if (!loaded) return;
+            const rated = data.albums.filter(a => a.rating > 0).length;
+            const reviewed = data.albums.filter(a => a.reviewed).length;
+            document.getElementById('rymSummary').textContent =
+                `${rated.toLocaleString()} rated · ${reviewed.toLocaleString()} reviewed`;
+            document.getElementById('rymDate').textContent = data.importedAt
+                ? `imported ${new Date(data.importedAt).toLocaleDateString()}` : '';
+        }
+
+        function importRym(input) {
+            const file = input.files && input.files[0];
+            const errorEl = document.getElementById('rymError');
+            const showError = (msg) => { errorEl.textContent = msg; errorEl.classList.remove('hidden'); };
+            errorEl.classList.add('hidden');
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                input.value = '';
+                const albums = parseRymCsv(String(reader.result || ''));
+                if (!albums) { showError("that doesn't look like a rym export. check you picked the right .csv file."); return; }
+                if (!albums.length) { showError('no ratings or reviews found in that file.'); return; }
+                try {
+                    localStorage.setItem(RYM_STORAGE, JSON.stringify({ importedAt: new Date().toISOString(), albums }));
+                } catch (_) {
+                    showError("couldn't save that file. your browser storage might be full.");
+                    return;
+                }
+                renderRym();
+            };
+            reader.onerror = () => { input.value = ''; showError("couldn't read that file. try again."); };
+            reader.readAsText(file);
+        }
+
+        function removeRym() {
+            localStorage.removeItem(RYM_STORAGE);
+            document.getElementById('rymError').classList.add('hidden');
+            renderRym();
+        }
+
+        renderRym();
 
         function openBugReport() {
             document.getElementById('bugError').classList.add('hidden');

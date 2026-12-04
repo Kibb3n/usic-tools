@@ -262,6 +262,96 @@
             });
         };
 
+        // ── RYM import (experimental) ── shared by ranker.html and guesser.html; keep the copies identical ──
+        // The homepage's beta menu saves a parsed RateYourMusic export in localStorage:
+        //   { importedAt, albums: [{ artist, title, year, rating (1-10, 0 = unrated), reviewed }] }
+        // It only adds a "Recommended" section; albums and artists are looked up on iTunes as usual.
+        const RYM_STORAGE = 'rymImport';
+        const readRymImport = () => {
+            try {
+                const d = JSON.parse(localStorage.getItem(RYM_STORAGE) || 'null');
+                return d && Array.isArray(d.albums) && d.albums.length ? d : null;
+            } catch (_) { return null; }
+        };
+        // The imported data (null if none). Follows imports and removals in other tabs.
+        const useRymImport = () => {
+            const [data, setData] = React.useState(readRymImport);
+            React.useEffect(() => {
+                const onStorage = (e) => { if (e.key === RYM_STORAGE) setData(readRymImport()); };
+                window.addEventListener('storage', onStorage);
+                return () => window.removeEventListener('storage', onStorage);
+            }, []);
+            return data;
+        };
+        const rymNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&|\band\b/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+        const rymStars = (rating) => `${(rating / 2).toFixed(1).replace(/\.0$/, '')}/5`;
+        const rymByRating = (a, b) => b.rating - a.rating || (b.year || 0) - (a.year || 0);
+        const rymHighestRated = (data) => data.albums.filter(a => a.rating > 0).sort(rymByRating);
+        const rymReviewed = (data) => data.albums.filter(a => a.reviewed).sort(rymByRating);
+        // Artists by weighted average rating, so one 5-star album doesn't outrank ten 4.5s
+        const rymTopArtists = (data) => {
+            const rated = data.albums.filter(a => a.rating > 0);
+            if (!rated.length) return [];
+            const mean = rated.reduce((s, a) => s + a.rating, 0) / rated.length;
+            const groups = new Map();
+            for (const a of rated) {
+                const k = rymNorm(a.artist);
+                if (!k || k === 'variousartists') continue;
+                if (!groups.has(k)) groups.set(k, { name: a.artist, albums: [] });
+                groups.get(k).albums.push(a);
+            }
+            return [...groups.values()].map(g => {
+                const sum = g.albums.reduce((s, a) => s + a.rating, 0);
+                return {
+                    name: g.name,
+                    count: g.albums.length,
+                    average: sum / g.albums.length,
+                    score: (sum + 2 * mean) / (g.albums.length + 2),
+                    best: [...g.albums].sort(rymByRating)[0],
+                };
+            }).sort((a, b) => b.score - a.score || b.count - a.count);
+        };
+        const rymSameArtist = (a, b) => { const x = rymNorm(a), y = rymNorm(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
+        const rymItunesArtist = async (name) => {
+            try {
+                const data = await jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(name)}&entity=musicArtist&limit=10`);
+                const results = (data.results || []).filter(r => r.wrapperType === 'artist');
+                return results.find(r => rymNorm(r.artistName) === rymNorm(name)) || null;
+            } catch (_) { return null; }
+        };
+        // Every album iTunes has for an artist (one request per artist per page load)
+        const rymAlbumsCache = new Map();
+        const rymItunesArtistAlbums = (name) => {
+            const key = rymNorm(name);
+            if (!rymAlbumsCache.has(key)) {
+                rymAlbumsCache.set(key, (async () => {
+                    const artist = await rymItunesArtist(name);
+                    if (!artist) return [];
+                    try {
+                        const data = await jsonpRequest(`https://itunes.apple.com/lookup?id=${artist.artistId}&entity=album&limit=200`);
+                        return (data.results || []).filter(r => r.wrapperType === 'collection');
+                    } catch (_) { rymAlbumsCache.delete(key); return []; }
+                })());
+            }
+            return rymAlbumsCache.get(key);
+        };
+        // Exact title first, then a title with extras on the end, e.g. "Kid A (Remastered)"
+        const rymMatchTitle = (albums, title) => {
+            const t = rymNorm(title);
+            if (!t) return null;
+            return albums.find(r => rymNorm(r.collectionName) === t) || albums.find(r => rymNorm(r.collectionName).startsWith(t)) || null;
+        };
+        // Finds an album on iTunes: a direct search first, then the artist's full album list
+        const rymItunesAlbum = async (title, artist) => {
+            try {
+                const data = await jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=album&limit=15`);
+                const hit = rymMatchTitle((data.results || []).filter(r => r.wrapperType === 'collection' && rymSameArtist(r.artistName, artist)), title);
+                if (hit) return hit;
+            } catch (_) { }
+            return rymMatchTitle(await rymItunesArtistAlbums(artist), title);
+        };
+        // ── end RYM import ───────────────────────────────────────────────────────────
+
         const extractDominantColor = async (imageUrl) => {
             return new Promise((resolve) => {
                 const img = new Image();
@@ -437,6 +527,11 @@
             const [selectedArtistTab, setSelectedArtistTab] = useState(0);
             const [isSubmittingGuess, setIsSubmittingGuess] = useState(false);
             const [editingGame, setEditingGame] = useState(null);
+            // Experimental: artist recommendations from an imported RYM export (see the homepage beta menu)
+            const rym = useRymImport();
+            const rymArtists = useMemo(() => (rym ? rymTopArtists(rym).slice(0, 15) : []), [rym]);
+            const [rymCollapsed, setRymCollapsed] = useState(() => storage.get('guesser_recommended_collapsed', false));
+            const [rymArt, setRymArt] = useState({}); // artist name -> cover URL of their highest-rated album, or null
             const dropdownRef = useRef(null);
             const colorCache = useRef({});
 
@@ -633,6 +728,42 @@
                 const newValue = !pinnedCollapsed;
                 setPinnedCollapsed(newValue);
                 storage.set('guesser_pinned_collapsed', newValue);
+            };
+
+            const toggleRymCollapsed = () => {
+                const newValue = !rymCollapsed;
+                setRymCollapsed(newValue);
+                storage.set('guesser_recommended_collapsed', newValue);
+            };
+
+            // Covers for the recommended cards: each artist's highest-rated album, from iTunes
+            useEffect(() => {
+                if (rymCollapsed || gameState.stage !== 'recentGames') return;
+                const missing = rymArtists.filter(a => !(a.name in rymArt));
+                if (!missing.length) return;
+                let cancelled = false;
+                let next = 0;
+                const worker = async () => {
+                    while (!cancelled && next < missing.length) {
+                        const a = missing[next++];
+                        // Fall back to any album of theirs if the top one isn't on Apple Music
+                        const hit = (await rymItunesAlbum(a.best.title, a.name)) || (await rymItunesArtistAlbums(a.name))[0];
+                        if (!cancelled) setRymArt(m => ({ ...m, [a.name]: hit ? hit.artworkUrl100.replace('100x100', '300x300') : null }));
+                    }
+                };
+                Promise.all([worker(), worker(), worker(), worker()]);
+                return () => { cancelled = true; };
+            }, [rymArtists, rymCollapsed, gameState.stage]);
+
+            const playRymArtist = async (name) => {
+                setSearchState(s => ({ ...s, artistName: name, suggestions: [], page: 0, loadingSongs: true, error: '' }));
+                const hit = await rymItunesArtist(name);
+                if (!hit) {
+                    setSearchState(s => ({ ...s, loadingSongs: false, error: `Couldn't find ${name} on Apple Music. Try searching for them instead.` }));
+                    return;
+                }
+                setSearchState(s => ({ ...s, loadingSongs: false }));
+                await selectArtist(hit);
             };
 
             const toggleRecentCollapsed = () => {
@@ -1420,6 +1551,54 @@
                                                                         isExpanded={expandedGame === game.id}
                                                                         onDelete={deleteRecentGame}
                                                                     />
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {rymArtists.length > 0 && (
+                                                    <div className="mb-6">
+                                                        <button
+                                                            onClick={toggleRymCollapsed}
+                                                            className="flex items-center justify-between w-full mb-3 hover:opacity-80 transition-opacity"
+                                                        >
+                                                            <h3 className="text-sm font-medium text-white/50 flex items-center gap-2">
+                                                                Recommended from your RYM ratings
+                                                                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-300/30 text-amber-300/80">Experimental</span>
+                                                            </h3>
+                                                            <ChevronDown className={`w-5 h-5 text-white transition-transform ${rymCollapsed ? '' : 'rotate-180'}`} />
+                                                        </button>
+
+                                                        {!rymCollapsed && (
+                                                            <div className="horizontal-scroll">
+                                                                {rymArtists.map((artist) => (
+                                                                    <div key={artist.name} className="bg-white/10 rounded-xl border border-white/20 hover:bg-white/15 transition-all">
+                                                                        <div className="p-4">
+                                                                            <div className="flex items-center gap-3 mb-3">
+                                                                                {rymArt[artist.name] ? (
+                                                                                    <img src={rymArt[artist.name]} alt="" className="w-12 h-12 rounded-lg object-cover" loading="lazy" />
+                                                                                ) : (
+                                                                                    <div className="w-12 h-12 rounded-lg bg-white/10 flex items-center justify-center text-white/50 font-bold flex-shrink-0">
+                                                                                        {artist.name.charAt(0).toUpperCase()}
+                                                                                    </div>
+                                                                                )}
+                                                                                <div className="flex-1 min-w-0">
+                                                                                    <p className="text-white font-semibold truncate">{artist.name}</p>
+                                                                                    <p className="text-gray-400 text-sm truncate">
+                                                                                        {artist.count} rated • avg {rymStars(artist.average)}
+                                                                                    </p>
+                                                                                </div>
+                                                                            </div>
+                                                                            <button
+                                                                                onClick={() => playRymArtist(artist.name)}
+                                                                                disabled={searchState.loadingSongs}
+                                                                                className="w-full px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-sm rounded-lg transition-all"
+                                                                            >
+                                                                                Play
+                                                                            </button>
+                                                                        </div>
+                                                                    </div>
                                                                 ))}
                                                             </div>
                                                         )}
