@@ -4,6 +4,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#000000">
     <title>Tier List — µsic tools</title>
 
     <!-- SEO -->
@@ -53,8 +58,8 @@
     }
     </script>
 
-    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone@7.29.7/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -462,6 +467,9 @@
     <div id="root"></div>
     <script type="text/babel">
         const { useState, useEffect, useRef, useCallback } = React;
+
+        // Last.fm API key (public, read-only). Also defined in topsters.html.
+        const LASTFM_API_KEY = '33866e12a02528e0bb9211bd2f351c28';
 
         // Icons
         const Search = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>;
@@ -1206,7 +1214,7 @@
                 try {
                     let lastfmCanonical = [];
                     try {
-                        const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(term)}&api_key=33866e12a02528e0bb9211bd2f351c28&format=json&limit=30`);
+                        const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(term)}&api_key=${LASTFM_API_KEY}&format=json&limit=30`);
                         const lfData = await lfRes.json();
                         if (lfData.results?.albummatches?.album) {
                             const albums = Array.isArray(lfData.results.albummatches.album) ? lfData.results.albummatches.album : [lfData.results.albummatches.album];
@@ -1215,7 +1223,7 @@
                                 return img && img.length > 20 && !img.includes('2a96cbd8b46e442fc41c2b86b821562f') && !img.includes('c6f59c1e5e7240a4c0d427abd71f3dbb');
                             }).slice(0, 15).map(async a => {
                                 try {
-                                    const iRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.getinfo&api_key=33866e12a02528e0bb9211bd2f351c28&artist=${encodeURIComponent(a.artist)}&album=${encodeURIComponent(a.name)}&format=json`);
+                                    const iRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.getinfo&api_key=${LASTFM_API_KEY}&artist=${encodeURIComponent(a.artist)}&album=${encodeURIComponent(a.name)}&format=json`);
                                     const iData = await iRes.json();
                                     const pc = parseInt(iData.album?.playcount || '0'), ls = parseInt(iData.album?.listeners || '0');
                                     return { title: a.name, artist: a.artist, image: a.image.find(i => i.size === 'extralarge')?.['#text'] || '', playcount: pc, listeners: ls, popularityScore: pc + (ls * 3) };
@@ -2057,7 +2065,7 @@
                     <div className="relative z-10">
                         <div className="flex flex-wrap justify-between items-center gap-3 py-4 px-4 md:px-8 sticky top-0 z-20 bg-black/30 backdrop-blur-md border-b border-white/5">
                             <div className="flex items-center gap-4">
-                                <a href="µsic.html" className="hover:opacity-80 transition-opacity">
+                                <a href="/" className="hover:opacity-80 transition-opacity">
                                     <h1 className="text-2xl md:text-3xl font-bold text-white drop-shadow-lg">µsic tools</h1>
                                 </a>
                             </div>

@@ -4,6 +4,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#000000">
 <title>Ranker — µsic tools</title>
 
     <!-- SEO -->
@@ -53,8 +58,8 @@
     }
     </script>
 
-<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://unpkg.com/@babel/standalone@7.29.7/babel.min.js"></script>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -361,6 +366,31 @@ const Link = ({ className }) => (
 );
 
 // Utility functions
+
+// Fetch a Bandcamp page's HTML. Tries our own /api/bandcamp function first
+// (bandcamp.com pages only), then falls back to the public allorigins proxy,
+// which also covers custom artist domains and opening this file locally.
+// Throws if neither works, so callers show an error instead of silently
+// getting an empty result.
+const fetchBandcampHtml = async (url) => {
+const attempts = [];
+try {
+if (/(^|\.)bandcamp\.com$/i.test(new URL(url).hostname)) attempts.push('/api/bandcamp?url=' + encodeURIComponent(url));
+} catch (e) {}
+attempts.push('https://api.allorigins.win/raw?url=' + encodeURIComponent(url));
+let lastError = null;
+for (const attempt of attempts) {
+try {
+const response = await fetch(attempt);
+if (response.ok) return await response.text();
+lastError = new Error('HTTP ' + response.status);
+} catch (e) {
+lastError = e;
+}
+}
+throw new Error('Could not load Bandcamp page ' + url + (lastError ? ' (' + lastError.message + ')' : ''));
+};
+
 const jsonpRequest = (url) => {
 return new Promise((resolve, reject) => {
 const callbackName = 'jsonp_callback_' + Math.round(100000 * Math.random());
@@ -1150,9 +1180,7 @@ const handleBandcampArtist = async (url) => {
 setSearch(s => ({ ...s, loading: true, error: '' }));
 
 try {
-const proxyUrl = 'https://api.allorigins.win/raw?url=';
-const response = await fetch(proxyUrl + encodeURIComponent(url));
-const html = await response.text();
+const html = await fetchBandcampHtml(url);
 
 const artistMatch = html.match(/<meta property="og:site_name" content="([^"]+)"/);
 const artistName = artistMatch ? artistMatch[1] : 'Unknown Artist';
@@ -1175,8 +1203,7 @@ uniqueAlbums.add(fullUrl);
 const albums = [];
 for (let albumUrl of Array.from(uniqueAlbums).slice(0, 20)) {
 try {
-const albumResponse = await fetch(proxyUrl + encodeURIComponent(albumUrl));
-const albumHtml = await albumResponse.text();
+const albumHtml = await fetchBandcampHtml(albumUrl);
 const albumTitleMatch = albumHtml.match(/<meta property="og:title" content="([^"]+)"/);
 const albumImageMatch = albumHtml.match(/<meta property="og:image" content="([^"]+)"/);
 
@@ -1212,14 +1239,7 @@ const handleBandcampAlbum = async (url) => {
 setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
 
 try {
-const proxyUrl = 'https://api.allorigins.win/raw?url=';
-const response = await fetch(proxyUrl + encodeURIComponent(url));
-
-if (!response.ok) {
-throw new Error('Failed to fetch page');
-}
-
-const html = await response.text();
+const html = await fetchBandcampHtml(url);
 
 const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/);
 const artistMatch = html.match(/<meta property="og:site_name" content="([^"]+)"/);
@@ -1614,9 +1634,7 @@ for (const albumId of tab.selectedAlbums) {
 const album = tab.albums.find(a => a.collectionId === albumId);
 if (!album) continue;
 if (album.source === 'bandcamp') {
-const proxyUrl = 'https://api.allorigins.win/raw?url=';
-const response = await fetch(proxyUrl + encodeURIComponent(album.bandcampUrl));
-const html = await response.text();
+const html = await fetchBandcampHtml(album.bandcampUrl);
 const tralbumMatch = html.match(/var TralbumData = ({[\s\S]*?});/);
 if (tralbumMatch) {
 const tralbumData = JSON.parse(tralbumMatch[1]);
@@ -1657,9 +1675,7 @@ for (const albumId of state.selectedAlbums) {
 const album = state.albums.find(a => a.collectionId === albumId);
 
 if (album?.source === 'bandcamp') {
-const proxyUrl = 'https://api.allorigins.win/raw?url=';
-const response = await fetch(proxyUrl + encodeURIComponent(album.bandcampUrl));
-const html = await response.text();
+const html = await fetchBandcampHtml(album.bandcampUrl);
 const tralbumMatch = html.match(/var TralbumData = ({[\s\S]*?});/);
 
 if (tralbumMatch) {
@@ -2817,7 +2833,7 @@ return (
 
 <div className="relative z-10">
 <div className="flex justify-between items-center pt-8 px-8">
-<a href="µsic.html" className="text-center hover:opacity-80 transition-opacity">
+<a href="/" className="text-center hover:opacity-80 transition-opacity">
 <h1 className="text-3xl font-bold text-white drop-shadow-lg">μsic tools</h1>
 </a>
 
