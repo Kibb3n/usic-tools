@@ -1895,7 +1895,7 @@
                             {gameState.stage === 'playing' && gameState.targetSong && (() => {
                                 const multiArtist = gameState.selectedArtists.length > 1;
                                 const tileCols = multiArtist
-                                    ? 'grid-cols-5 sm:grid-cols-[4rem_5.5rem_3.5rem_3.5rem_5rem]'
+                                    ? 'grid-cols-[1fr_1fr_0.8fr_0.6fr_1.4fr] sm:grid-cols-[4rem_5.5rem_3.5rem_3.5rem_5rem]'
                                     : 'grid-cols-4 sm:grid-cols-[4rem_5.5rem_3.5rem_3.5rem]';
                                 const tileLabels = ['Length', 'Released', 'Track', 'Album', ...(multiArtist ? ['Artist'] : [])];
                                 const target = gameState.targetSong;
@@ -2043,7 +2043,7 @@
                                                     <Tile match={guess.trackMatch}>#{guess.song.trackNumber}<Arrow dir={guess.trackDirection} /></Tile>
                                                     <Tile match={guess.albumMatch}>{guess.albumMatch === 'correct' ? '✓' : '✗'}</Tile>
                                                     {multiArtist && (
-                                                        <Tile match={guess.artistMatch}><span className="truncate max-w-full">{guess.song.artistName.split(' ')[0]}</span></Tile>
+                                                        <Tile match={guess.artistMatch}><span className="max-w-full hyphens-auto [overflow-wrap:anywhere]">{guess.song.artistName.split(' ')[0]}</span></Tile>
                                                     )}
                                                 </div>
                                             </div>
