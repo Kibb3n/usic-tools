@@ -1071,17 +1071,19 @@
             }).sort((a, b) => b.score - a.score || b.count - a.count);
         }
 
-        function rymJsonp(url) {
-            return new Promise((resolve, reject) => {
-                const cb = 'rym_cb_' + Math.random().toString(36).slice(2);
-                const script = document.createElement('script');
-                const done = () => { delete window[cb]; script.remove(); clearTimeout(timer); };
-                const timer = setTimeout(() => { done(); reject(new Error('timeout')); }, 20000);
-                window[cb] = (data) => { done(); resolve(data); };
-                script.onerror = () => { done(); reject(new Error('request failed')); };
-                script.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + cb;
-                document.body.appendChild(script);
-            });
+        // A plain request rather than JSONP: iTunes allows cross-site requests, and identical URLs can be
+        // answered from Apple's cache, which doesn't count towards the rate limit. (JSONP needs a unique
+        // callback name per request, so it can never be cached.)
+        async function rymGet(url) {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 20000);
+            try {
+                const res = await fetch(url, { signal: ctrl.signal });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return await res.json();
+            } finally {
+                clearTimeout(timer);
+            }
         }
         // iTunes allows roughly 20 requests a minute: a burst of 15, then one every 2 seconds
         let rymTokens = 15, rymTokenTime = Date.now();
@@ -1090,7 +1092,7 @@
                 const now = Date.now();
                 rymTokens = Math.min(15, rymTokens + (now - rymTokenTime) / 2000);
                 rymTokenTime = now;
-                if (rymTokens >= 1) { rymTokens -= 1; return rymJsonp(url); }
+                if (rymTokens >= 1) { rymTokens -= 1; return rymGet(url); }
                 await new Promise(r => setTimeout(r, (1 - rymTokens) * 2000 + 20));
             }
         }
