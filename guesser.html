@@ -12,8 +12,7 @@
     <title>Guesser — µsic tools</title>
 
     <!-- SEO -->
-    <meta name="description" content="Test your knowledge of an artist's discography. µsic tools plays snippets from their songs — guess the track before the time runs out.">
-    <meta name="keywords" content="music guesser, song guesser, discography quiz, guess the song, music quiz, artist quiz, music trivia, usic tools">
+    <meta name="description" content="A Wordle-style music game. Pick an artist and their albums, then guess the mystery song in 6 tries using clues about its length, release date, track number and album.">
     <meta name="author" content="kibben">
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="https://usic-tools.vercel.app/guesser">
@@ -22,14 +21,19 @@
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://usic-tools.vercel.app/guesser">
     <meta property="og:title" content="Guesser — µsic tools">
-    <meta property="og:description" content="Test your knowledge of an artist's discography. Guess the song from a snippet — how well do you really know your favourites?">
+    <meta property="og:description" content="Wordle for music. Guess a song from an artist's discography in 6 tries.">
     <meta property="og:site_name" content="µsic tools">
+    <meta property="og:image" content="https://usic-tools.vercel.app/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The µsic tools homepage">
 
     <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:url" content="https://usic-tools.vercel.app/guesser">
     <meta name="twitter:title" content="Guesser — µsic tools">
-    <meta name="twitter:description" content="Test your knowledge of an artist's discography. Guess the song from a snippet — how well do you really know your favourites?">
+    <meta name="twitter:description" content="Wordle for music. Guess a song from an artist's discography in 6 tries.">
+    <meta name="twitter:image" content="https://usic-tools.vercel.app/og-image.png">
 
     <!-- Structured Data -->
     <script type="application/ld+json">
@@ -38,7 +42,7 @@
       "@type": "WebApplication",
       "name": "Guesser — µsic tools",
       "url": "https://usic-tools.vercel.app/guesser",
-      "description": "A discography quiz game — guess songs from an artist's catalogue from short audio snippets.",
+      "description": "A Wordle-style game: guess a song from an artist's discography in 6 tries using clues.",
       "applicationCategory": "GameApplication",
       "isPartOf": {
         "@type": "WebSite",
@@ -588,7 +592,7 @@
                     storage.set('guesser_recent_games', updatedRecent);
                 } else {
                     if (pinnedGames.length >= MAX_PINNED) {
-                        setSearchState(s => ({ ...s, error: 'You can only pin up to 8 games' }));
+                        setSearchState(s => ({ ...s, error: 'You can pin up to 8 games.' }));
                         setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                         return;
                     }
@@ -681,7 +685,7 @@
 
             const searchArtist = async () => {
                 if (!searchState.artistName.trim()) {
-                    setSearchState(s => ({ ...s, error: 'Please enter an artist name' }));
+                    setSearchState(s => ({ ...s, error: 'Type an artist name first.' }));
                     setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                     return;
                 }
@@ -709,13 +713,13 @@
 
                     setSearchState(s => ({ ...s, suggestions: artists, loading: false }));
                 } catch (err) {
-                    setSearchState(s => ({ ...s, error: 'Failed to fetch artist data. Please try again.', loading: false }));
+                    setSearchState(s => ({ ...s, error: 'Could not load that artist. Try again in a moment.', loading: false }));
                 }
             };
 
             const selectArtist = async (artist) => {
                 if (gameState.selectedArtists.find(a => a.artistId === artist.artistId)) {
-                    setSearchState(s => ({ ...s, error: 'Artist already selected' }));
+                    setSearchState(s => ({ ...s, error: 'That artist is already in your game.' }));
                     setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                     return;
                 }
@@ -759,7 +763,7 @@
                     setSelectedArtistTab(gameState.selectedArtists.length);
                     setSearchState(s => ({ ...s, artistName: '', suggestions: [], loadingSongs: false }));
                 } catch (err) {
-                    setSearchState(s => ({ ...s, error: 'Failed to fetch albums. Please try again.', loadingSongs: false }));
+                    setSearchState(s => ({ ...s, error: 'Could not load the albums. Try again in a moment.', loadingSongs: false }));
                 }
             };
 
@@ -919,13 +923,13 @@
                     saveRecentGame({ artists, albums });
                     setSearchState(s => ({ ...s, loadingSongs: false }));
                 } catch (err) {
-                    setSearchState(s => ({ ...s, error: 'Failed to load songs. Please try again.', loadingSongs: false }));
+                    setSearchState(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.', loadingSongs: false }));
                 }
             };
 
             const startGame = async () => {
                 if (gameState.selectedAlbums.length === 0) {
-                    setSearchState(s => ({ ...s, error: 'Please select at least one album.' }));
+                    setSearchState(s => ({ ...s, error: 'Pick at least one album first.' }));
                     setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                     return;
                 }
@@ -1094,7 +1098,7 @@
                 });
 
                 if (gameState.won) {
-                    text += `\n✅ Solved!`;
+                    text += `\n✅ Solved`;
                 } else if (gameState.gameOver) {
                     text += `\n❌ Failed`;
                 }
@@ -1276,8 +1280,8 @@
                                         <div className="lg:col-span-1">
                                             <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-6 shadow-2xl border border-white/10 sticky top-8">
                                                 <div className="text-center mb-6">
-                                                    <h2 className="text-3xl font-bold text-white mb-2">Guesser Game</h2>
-                                                    <p className="text-gray-300">Guess the song based on its metadata in {MAX_GUESSES} tries or less!</p>
+                                                    <h2 className="text-3xl font-bold text-white mb-2">Guesser</h2>
+                                                    <p className="text-gray-300">Guess the song from its clues in {MAX_GUESSES} tries or fewer.</p>
                                                 </div>
 
                                                 {stats.gamesPlayed > 0 && (
@@ -1306,7 +1310,7 @@
 
                                                         {stats.favoriteArtist && (
                                                             <div className="text-center p-3 bg-white/10 rounded-lg">
-                                                                <p className="text-xs text-gray-300">Favorite Artist</p>
+                                                                <p className="text-xs text-gray-300">Favourite Artist</p>
                                                                 <p className="text-sm font-semibold text-white">{stats.favoriteArtist}</p>
                                                                 <p className="text-xs text-gray-400">{stats.artistCounts[stats.favoriteArtist]} games</p>
                                                             </div>
@@ -1337,7 +1341,7 @@
                                                 )}
 
                                                 {stats.gamesPlayed === 0 && (
-                                                    <p className="text-gray-400 text-center text-sm">Play your first game to see stats!</p>
+                                                    <p className="text-gray-400 text-center text-sm">Your stats will show up here after your first game.</p>
                                                 )}
                                             </div>
                                         </div>
@@ -1757,7 +1761,7 @@
                             {gameState.stage === 'playing' && gameState.targetSong && (
                                 <div className="space-y-6 mt-8">
                                     <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-8 shadow-2xl border border-white/10">
-                                        <h2 className="text-3xl font-bold text-white text-center mb-2">Guess the Song!</h2>
+                                        <h2 className="text-3xl font-bold text-white text-center mb-2">Guess the song</h2>
                                         <div className="flex flex-wrap justify-center items-center gap-3 mb-6">
                                             <p className="text-gray-300 text-center">
                                                 {gameState.selectedArtists.map(a => a.artistName).join(', ')} • {gameState.allSongs.length} songs
@@ -1830,20 +1834,20 @@
                                             <div className="text-center space-y-4">
                                                 {gameState.won ? (
                                                     <div className="bg-green-500/20 border border-green-500/50 rounded-xl p-6">
-                                                        <h3 className="text-3xl font-bold text-white mb-2">🎉 You Won!</h3>
+                                                        <h3 className="text-3xl font-bold text-white mb-2">You got it</h3>
                                                         <p className="text-green-200 text-lg">
-                                                            You guessed it in {gameState.guesses.length} {gameState.guesses.length === 1 ? 'try' : 'tries'}!
+                                                            In {gameState.guesses.length} {gameState.guesses.length === 1 ? 'try' : 'tries'}.
                                                         </p>
                                                     </div>
                                                 ) : showAnswer ? (
                                                     <div className="bg-red-500/20 border border-red-500/50 rounded-xl p-6">
-                                                        <h3 className="text-3xl font-bold text-white mb-2">😔 Game Over</h3>
-                                                        <p className="text-red-200 text-lg">Better luck next time!</p>
+                                                        <h3 className="text-3xl font-bold text-white mb-2">Game over</h3>
+                                                        <p className="text-red-200 text-lg">Here's what it was.</p>
                                                     </div>
                                                 ) : (
                                                     <div className="bg-red-500/20 border border-red-500/50 rounded-xl p-6">
-                                                        <h3 className="text-3xl font-bold text-white mb-2">😔 Out of Guesses</h3>
-                                                        <p className="text-red-200 text-lg">You've used all {MAX_GUESSES} guesses!</p>
+                                                        <h3 className="text-3xl font-bold text-white mb-2">Out of guesses</h3>
+                                                        <p className="text-red-200 text-lg">That was your last guess.</p>
                                                     </div>
                                                 )}
 
@@ -1866,7 +1870,7 @@
                                                         className={`flex-1 px-6 py-4 ${copied ? 'bg-green-500/30' : 'bg-blue-500/20'} hover:bg-blue-500/30 text-white rounded-xl font-semibold border ${copied ? 'border-green-500/50' : 'border-blue-500/50'} flex items-center justify-center gap-2 transition-all`}
                                                     >
                                                         <Copy className="w-5 h-5" />
-                                                        {copied ? '✓ Copied!' : 'Share Result'}
+                                                        {copied ? 'Copied' : 'Share Result'}
                                                     </button>
                                                     <button
                                                         onClick={playAgain}
@@ -1880,7 +1884,7 @@
 
                                         {gameState.guesses.length > 0 && (
                                             <div className="mt-8">
-                                                <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40 mb-4">Your Guesses:</h3>
+                                                <h3 className="text-[13px] font-semibold uppercase tracking-widest text-white/40 mb-4">Your guesses</h3>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                                                 {gameState.guesses.map((guess, idx) => (
                                                     <div key={idx} className="bg-white/10 rounded-xl p-4 border border-white/20">
@@ -1979,7 +1983,7 @@
             <div class="rounded-3xl p-6 shadow-2xl"
                 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
                 <div class="flex items-center justify-between mb-4">
-                    <h3 class="text-2xl font-bold text-white">Guesser — Help</h3>
+                    <h3 class="text-2xl font-bold text-white">Help</h3>
                     <button
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
@@ -2001,96 +2005,96 @@
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    What is Guesser?
+                                    What is this?
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Guesser is a music Wordle. A random song is chosen from whatever artist and albums you pick, and you have 6 tries to identify it. After each wrong guess you get colour-coded clues telling you how close you were across five different attributes of the song.">Guesser is a music Wordle. A random song is chosen from whatever artist and albums you pick, and you have 6 tries to identify it. After each wrong guess you get colour-coded clues telling you how close you were across five different attributes of the song.</p><p data-help-text="The more artists and albums you include, the larger the song pool — making the game harder and more replayable. Artists with bigger discographies are the most fun.">The more artists and albums you include, the larger the song pool — making the game harder and more replayable. Artists with bigger discographies are the most fun.</p>
+                                <p data-help-text="It's Wordle for music. Pick an artist (or a few) and the albums you want, and a random song gets chosen. You get 6 guesses, and after each one the clues show how close you were.">It's Wordle for music. Pick an artist (or a few) and the albums you want, and a random song gets chosen. You get 6 guesses, and after each one the clues show how close you were.</p><p data-help-text="The bigger the song pool, the harder it gets. Artists with huge discographies are the most fun.">The bigger the song pool, the harder it gets. Artists with huge discographies are the most fun.</p>
                             </div>
                         </div>
                         <div data-help-section="setup" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/></svg>
-                                    Setting Up a Game
+                                    Setting up a game
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Search for an artist</strong> — Type an artist name in the search box and hit Search (or press Enter). A list of matching artists appears — select the one you want. Their discography loads automatically."><strong>Search for an artist</strong> — Type an artist name in the search box and hit Search (or press Enter). A list of matching artists appears — select the one you want. Their discography loads automatically.</p><p data-help-text="<strong>Adding multiple artists</strong> — You can add more than one artist to create a combined song pool from all of them. After adding the first artist, use the search box again to find and add another. The album selection screen shows each artist's albums in separate tabs."><strong>Adding multiple artists</strong> — You can add more than one artist to create a combined song pool from all of them. After adding the first artist, use the search box again to find and add another. The album selection screen shows each artist's albums in separate tabs.</p><p data-help-text="<strong>Selecting albums</strong> — A grid of the artist's albums appears. Click individual albums to include or exclude them, or use Select All / Deselect All for convenience. Albums are sorted by type (Albums first, then EPs, then Singles) and then by release date newest-first."><strong>Selecting albums</strong> — A grid of the artist's albums appears. Click individual albums to include or exclude them, or use Select All / Deselect All for convenience. Albums are sorted by type (Albums first, then EPs, then Singles) and then by release date newest-first.</p><p data-help-text="<strong>Song pool size</strong> — A count of selected songs updates as you toggle albums. More songs = harder game. You need at least one album selected to start."><strong>Song pool size</strong> — A count of selected songs updates as you toggle albums. More songs = harder game. You need at least one album selected to start.</p><p data-help-text="<strong>Start the game</strong> — Once you're happy with the selection, hit the Play Game button (fixed at the bottom of the screen). A random song is chosen from your pool and the game begins."><strong>Start the game</strong> — Once you're happy with the selection, hit the Play Game button (fixed at the bottom of the screen). A random song is chosen from your pool and the game begins.</p><p data-help-text="<strong>Recent & pinned games</strong> — Previously played configurations are saved automatically in a Recent Games list on the home screen. You can pin up to 8 favourite configurations so they stay permanently available at the top of the list without getting pushed out by new recent games."><strong>Recent & pinned games</strong> — Previously played configurations are saved automatically in a Recent Games list on the home screen. You can pin up to 8 favourite configurations so they stay permanently available at the top of the list without getting pushed out by new recent games.</p><p data-help-text="<strong>Edit a saved game</strong> — Click the edit (pencil) icon on any saved game card to go back to the album selection screen for that configuration and tweak which albums are included before playing again."><strong>Edit a saved game</strong> — Click the edit (pencil) icon on any saved game card to go back to the album selection screen for that configuration and tweak which albums are included before playing again.</p>
+                                <p data-help-text="<strong>Find an artist:</strong> search for them and pick the right one from the results."><strong>Find an artist:</strong> search for them and pick the right one from the results.</p><p data-help-text="<strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool."><strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool.</p><p data-help-text="<strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Albums come first, then EPs and singles, newest first."><strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Albums come first, then EPs and singles, newest first.</p><p data-help-text="<strong>Start:</strong> hit Play Game at the bottom of the screen."><strong>Start:</strong> hit Play Game at the bottom of the screen.</p><p data-help-text="<strong>Recent and pinned games:</strong> setups you've played show up on the home screen so you can jump straight back in. Pin up to 8 to keep them there, and use the pencil to change the albums first."><strong>Recent and pinned games:</strong> setups you've played show up on the home screen so you can jump straight back in. Pin up to 8 to keep them there, and use the pencil to change the albums first.</p>
                             </div>
                         </div>
                         <div data-help-section="playing" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    Playing the Game
+                                    Guessing
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Making a guess</strong> — Start typing a song name in the guess box. A dropdown appears with up to 10 matching songs from your pool — filtered in real time as you type. Songs you have already guessed are excluded from the list."><strong>Making a guess</strong> — Start typing a song name in the guess box. A dropdown appears with up to 10 matching songs from your pool — filtered in real time as you type. Songs you have already guessed are excluded from the list.</p><p data-help-text="<strong>Selecting a song</strong> — Click a song in the dropdown, or use the arrow keys to navigate it and press Enter to confirm. The guess is submitted immediately."><strong>Selecting a song</strong> — Click a song in the dropdown, or use the arrow keys to navigate it and press Enter to confirm. The guess is submitted immediately.</p><p data-help-text="<strong>Already guessed</strong> — Songs you have already guessed are greyed out and won't appear in the dropdown, so you can't accidentally repeat yourself."><strong>Already guessed</strong> — Songs you have already guessed are greyed out and won't appear in the dropdown, so you can't accidentally repeat yourself.</p><p data-help-text="<strong>6 guesses</strong> — You have 6 attempts total. Each wrong guess is added to the guess history below with its clue row visible. If you run out of guesses the answer is revealed."><strong>6 guesses</strong> — You have 6 attempts total. Each wrong guess is added to the guess history below with its clue row visible. If you run out of guesses the answer is revealed.</p>
+                                <p data-help-text="Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. Songs you've already guessed won't show up again.">Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. Songs you've already guessed won't show up again.</p><p data-help-text="You get 6 guesses. If you're completely stuck, Give Up shows you the answer.">You get 6 guesses. If you're completely stuck, Give Up shows you the answer.</p>
                             </div>
                         </div>
                         <div data-help-section="clues" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"/></svg>
-                                    Reading the Clues
+                                    Reading the clues
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Each guess shows a row of coloured tiles, one for each of the five attributes:">Each guess shows a row of coloured tiles, one for each of the five attributes:</p><p data-help-text="<strong>Duration</strong> — The length of the song in minutes:seconds. Green = exact match. Yellow = within 30 seconds. Red = more than 30 seconds away. An arrow points up if the target song is longer than your guess, down if it is shorter."><strong>Duration</strong> — The length of the song in minutes:seconds. Green = exact match. Yellow = within 30 seconds. Red = more than 30 seconds away. An arrow points up if the target song is longer than your guess, down if it is shorter.</p><p data-help-text="<strong>Release date</strong> — The release date of the song (usually matching its album release). Green = same date. Yellow = within roughly one year. Red = further away. Arrow indicates direction (earlier/later)."><strong>Release date</strong> — The release date of the song (usually matching its album release). Green = same date. Yellow = within roughly one year. Red = further away. Arrow indicates direction (earlier/later).</p><p data-help-text="<strong>Track number</strong> — The track's position on its album. Green = exact match. Yellow = within 2 tracks. Red = further away. Arrow indicates higher/lower."><strong>Track number</strong> — The track's position on its album. Green = exact match. Yellow = within 2 tracks. Red = further away. Arrow indicates higher/lower.</p><p data-help-text="<strong>Album</strong> — Whether the guessed song is on the same album as the target. Green tick = same album. Red cross = different album. No arrow — it's binary."><strong>Album</strong> — Whether the guessed song is on the same album as the target. Green tick = same album. Red cross = different album. No arrow — it's binary.</p><p data-help-text="<strong>Artist (multi-artist mode only)</strong> — Shown only when you have multiple artists in the pool. Green = same artist. Red = different artist. Helps you narrow down which artist the target song belongs to."><strong>Artist (multi-artist mode only)</strong> — Shown only when you have multiple artists in the pool. Green = same artist. Red = different artist. Helps you narrow down which artist the target song belongs to.</p>
+                                <p data-help-text="Every guess gets a row of tiles. Green is an exact match, yellow is close and red is way off. The arrows tell you whether the answer is higher or lower.">Every guess gets a row of tiles. Green is an exact match, yellow is close and red is way off. The arrows tell you whether the answer is higher or lower.</p><p data-help-text="<strong>Duration:</strong> yellow means within 30 seconds."><strong>Duration:</strong> yellow means within 30 seconds.</p><p data-help-text="<strong>Release date:</strong> yellow means within a year."><strong>Release date:</strong> yellow means within a year.</p><p data-help-text="<strong>Track number:</strong> yellow means within 2 tracks."><strong>Track number:</strong> yellow means within 2 tracks.</p><p data-help-text="<strong>Album:</strong> same album or not, nothing in between."><strong>Album:</strong> same album or not, nothing in between.</p><p data-help-text="<strong>Artist:</strong> only shows up when you're playing with more than one artist."><strong>Artist:</strong> only shows up when you're playing with more than one artist.</p>
                             </div>
                         </div>
                         <div data-help-section="hints" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
-                                    Progressive Hints
+                                    Hints
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Additional hints unlock automatically as the game progresses to help you if you're stuck:">Additional hints unlock automatically as the game progresses to help you if you're stuck:</p><p data-help-text="<strong>After guess 2</strong> — The first letter of the song title is revealed."><strong>After guess 2</strong> — The first letter of the song title is revealed.</p><p data-help-text="<strong>After guess 3</strong> — The total character count of the song title is shown (including spaces)."><strong>After guess 3</strong> — The total character count of the song title is shown (including spaces).</p><p data-help-text="<strong>After guess 5</strong> — The name of the album the target song is from is revealed. This is the last hint before your final guess."><strong>After guess 5</strong> — The name of the album the target song is from is revealed. This is the last hint before your final guess.</p>
+                                <p data-help-text="If you're stuck, hints unlock as you go:">If you're stuck, hints unlock as you go:</p><p data-help-text="<strong>After guess 2:</strong> the first letter of the title."><strong>After guess 2:</strong> the first letter of the title.</p><p data-help-text="<strong>After guess 3:</strong> how many characters are in the title (spaces count)."><strong>After guess 3:</strong> how many characters are in the title (spaces count).</p><p data-help-text="<strong>After guess 5:</strong> which album it's from."><strong>After guess 5:</strong> which album it's from.</p>
                             </div>
                         </div>
                         <div data-help-section="endgame" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
-                                    End of Game
+                                    After a game
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Win</strong> — If you guess correctly you see a win screen showing how many guesses it took. Your win/loss stats update automatically."><strong>Win</strong> — If you guess correctly you see a win screen showing how many guesses it took. Your win/loss stats update automatically.</p><p data-help-text="<strong>Lose</strong> — After 6 failed guesses the answer is revealed — song name, artist, album, and all clue details."><strong>Lose</strong> — After 6 failed guesses the answer is revealed — song name, artist, album, and all clue details.</p><p data-help-text="<strong>Share</strong> — After any game (win or lose) you can copy your result as an emoji grid — the same colour-coded format used in Wordle shares — to post on social media."><strong>Share</strong> — After any game (win or lose) you can copy your result as an emoji grid — the same colour-coded format used in Wordle shares — to post on social media.</p><p data-help-text="<strong>Play again</strong> — Click Play Again to immediately start a new game using the same artist and album configuration. A different song is picked at random from the same pool."><strong>Play again</strong> — Click Play Again to immediately start a new game using the same artist and album configuration. A different song is picked at random from the same pool.</p><p data-help-text="<strong>Change setup</strong> — Click Change Setup to go back to the album selection screen and adjust which artists or albums are in the pool before starting a new game."><strong>Change setup</strong> — Click Change Setup to go back to the album selection screen and adjust which artists or albums are in the pool before starting a new game.</p>
+                                <p data-help-text="Share Result copies your game as an emoji grid, Wordle style. Play Again picks a new song from the same pool.">Share Result copies your game as an emoji grid, Wordle style. Play Again picks a new song from the same pool.</p>
                             </div>
                         </div>
                         <div data-help-section="stats" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-                                    Stats & History
+                                    Stats
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Win/loss tracking</strong> — Your overall win count, loss count, current win streak, and best win streak are tracked and saved locally to your browser."><strong>Win/loss tracking</strong> — Your overall win count, loss count, current win streak, and best win streak are tracked and saved locally to your browser.</p><p data-help-text="<strong>Favourite artist</strong> — The stats panel shows which artist you have played against the most."><strong>Favourite artist</strong> — The stats panel shows which artist you have played against the most.</p><p data-help-text="<strong>Recent games</strong> — The home screen shows your last several game configurations in a scrollable Recent Games row, so you can quickly replay a past setup without searching again. Up to a fixed number of recent games are stored."><strong>Recent games</strong> — The home screen shows your last several game configurations in a scrollable Recent Games row, so you can quickly replay a past setup without searching again. Up to a fixed number of recent games are stored.</p><p data-help-text="<strong>Pinned games</strong> — Any game configuration you pin stays at the top of the home screen permanently — great for your go-to artist. You can pin up to 8 configurations. Pinned games won't be displaced by new recent games."><strong>Pinned games</strong> — Any game configuration you pin stays at the top of the home screen permanently — great for your go-to artist. You can pin up to 8 configurations. Pinned games won't be displaced by new recent games.</p>
+                                <p data-help-text="Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most.">Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most.</p>
                             </div>
                         </div>
                         <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
-                                    Keyboard Shortcuts
+                                    Keyboard shortcuts
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <div class="flex items-center justify-between"><span data-help-text="Navigate song dropdown">Navigate song dropdown</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">↑ / ↓ arrow keys</kbd></div><div class="flex items-center justify-between"><span data-help-text="Submit highlighted guess">Submit highlighted guess</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Enter</kbd></div><div class="flex items-center justify-between"><span data-help-text="Clear search / close dropdown">Clear search / close dropdown</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Escape</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close this modal">Close this modal</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Escape</kbd></div>
+                                <div class="flex items-center justify-between"><span data-help-text="Move through the song list">Move through the song list</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">↑ / ↓</kbd></div><div class="flex items-center justify-between"><span data-help-text="Guess the highlighted song">Guess the highlighted song</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Enter</kbd></div><div class="flex items-center justify-between"><span data-help-text="Clear the search">Clear the search</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Esc</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close help">Close help</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Esc</kbd></div>
                             </div>
                         </div>
                 </div>

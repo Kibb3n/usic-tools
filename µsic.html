@@ -12,8 +12,7 @@
     <title>µsic tools</title>
 
     <!-- SEO -->
-    <meta name="description" content="µsic tools — free music tools for fans. Guess songs from an artist's discography, rank songs and albums, build album collages (topsters), and create music tier lists.">
-    <meta name="keywords" content="music tools, music guesser, song guesser, album ranker, song ranker, topsters, album collage, music tier list, discography quiz, music games">
+    <meta name="description" content="Free music tools by kibben: a Wordle-style song guesser, a song ranker, a topsters chart maker and a tier list maker.">
     <meta name="author" content="kibben">
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="https://usic-tools.vercel.app/">
@@ -22,14 +21,19 @@
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://usic-tools.vercel.app/">
     <meta property="og:title" content="µsic tools">
-    <meta property="og:description" content="Free music tools — guess songs, rank albums and tracks, build album collages, and create tier lists.">
+    <meta property="og:description" content="A song guesser, a ranker, a topsters maker and a tier list maker, all free and all in your browser.">
     <meta property="og:site_name" content="µsic tools">
+    <meta property="og:image" content="https://usic-tools.vercel.app/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The µsic tools homepage">
 
     <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:url" content="https://usic-tools.vercel.app/">
     <meta name="twitter:title" content="µsic tools">
-    <meta name="twitter:description" content="Free music tools — guess songs, rank albums and tracks, build album collages, and create tier lists.">
+    <meta name="twitter:description" content="A song guesser, a ranker, a topsters maker and a tier list maker, all free and all in your browser.">
+    <meta name="twitter:image" content="https://usic-tools.vercel.app/og-image.png">
 
     <!-- Structured Data -->
     <script type="application/ld+json">
@@ -38,7 +42,7 @@
       "@type": "WebSite",
       "name": "µsic tools",
       "url": "https://usic-tools.vercel.app/",
-      "description": "Free music tools for fans — song guesser, album and song ranker, topsters collage maker, and music tier list creator.",
+      "description": "Free music tools: a Wordle-style song guesser, a song ranker, a topsters chart maker and a tier list maker.",
       "author": {
         "@type": "Person",
         "name": "kibben",
@@ -48,11 +52,6 @@
         "@type": "Person",
         "name": "kibben",
         "url": "https://kibben.neocities.org/"
-      },
-      "potentialAction": {
-        "@type": "SearchAction",
-        "target": "https://usic-tools.vercel.app/",
-        "query-input": "required name=search_term_string"
       }
     }
     </script>
@@ -353,6 +352,7 @@
                         <textarea id="bugBody" rows="5" placeholder="what happened? what were you doing when it occurred?"
                             class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-white/25 transition-colors resize-none"></textarea>
                     </div>
+                    <p id="bugError" class="hidden text-xs text-red-300" role="alert"></p>
                     <button id="bugSendBtn" onclick="submitBugReport()"
                         class="w-full py-2 rounded-xl text-sm font-semibold text-white transition-all"
                         style="background: linear-gradient(135deg, rgba(120,120,120,0.4), rgba(90,90,90,0.25)); border: 1px solid rgba(150,150,150,0.4);"
@@ -884,6 +884,7 @@
         }
 
         function openBugReport() {
+            document.getElementById('bugError').classList.add('hidden');
             document.getElementById('bugModal').classList.remove('hidden');
             document.body.style.overflow = 'hidden';
         }
@@ -897,10 +898,14 @@
             const title = document.getElementById('bugTitle').value.trim();
             const bugBodyEl = document.getElementById('bugBody');
             const body = bugBodyEl.value.trim();
+            const errorEl = document.getElementById('bugError');
             if (!title && !body) {
-                alert('please fill in at least a title or description before sending.');
+                errorEl.textContent = 'add a title or some details first.';
+                errorEl.classList.remove('hidden');
+                document.getElementById('bugTitle').focus();
                 return;
             }
+            errorEl.classList.add('hidden');
             const btn = document.getElementById('bugSendBtn');
             btn.textContent = 'sending...';
             btn.disabled = true;
@@ -911,7 +916,7 @@
                     name: 'anonymous',
                     email: 'kibben2005@gmail.com',
                 });
-                btn.textContent = 'sent!';
+                btn.textContent = 'sent, thanks';
                 setTimeout(() => {
                     closeBugReport();
                     document.getElementById('bugTitle').value = '';
@@ -920,7 +925,9 @@
                     btn.disabled = false;
                 }, 1200);
             } catch (err) {
-                btn.textContent = 'failed — try again';
+                btn.textContent = 'send report';
+                errorEl.textContent = "couldn't send that. try again in a minute.";
+                errorEl.classList.remove('hidden');
                 btn.disabled = false;
                 console.error('EmailJS error:', err);
             }

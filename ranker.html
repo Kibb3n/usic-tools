@@ -12,8 +12,7 @@
 <title>Ranker — µsic tools</title>
 
     <!-- SEO -->
-    <meta name="description" content="Rank songs and albums from any artist using a pairwise comparison system. Let µsic tools sort your favourites automatically — no manual ordering needed.">
-    <meta name="keywords" content="music ranker, song ranker, album ranker, pairwise ranking, rank songs, rank albums, discography ranker, music ranking tool, usic tools">
+    <meta name="description" content="Rank an artist's songs or an album's tracks by picking between two at a time. Export your ranking as a PDF, image or text, or turn it into a tier list.">
     <meta name="author" content="kibben">
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="https://usic-tools.vercel.app/ranker">
@@ -22,14 +21,19 @@
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://usic-tools.vercel.app/ranker">
     <meta property="og:title" content="Ranker — µsic tools">
-    <meta property="og:description" content="Rank songs and albums from any artist using pairwise comparisons. Let the algorithm surface your true favourites.">
+    <meta property="og:description" content="Rank any artist's songs by picking between two at a time.">
     <meta property="og:site_name" content="µsic tools">
+    <meta property="og:image" content="https://usic-tools.vercel.app/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The µsic tools homepage">
 
     <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:url" content="https://usic-tools.vercel.app/ranker">
     <meta name="twitter:title" content="Ranker — µsic tools">
-    <meta name="twitter:description" content="Rank songs and albums from any artist using pairwise comparisons. Let the algorithm surface your true favourites.">
+    <meta name="twitter:description" content="Rank any artist's songs by picking between two at a time.">
+    <meta name="twitter:image" content="https://usic-tools.vercel.app/og-image.png">
 
     <!-- Structured Data -->
     <script type="application/ld+json">
@@ -38,7 +42,7 @@
       "@type": "WebApplication",
       "name": "Ranker — µsic tools",
       "url": "https://usic-tools.vercel.app/ranker",
-      "description": "Rank songs and albums from any artist using a pairwise comparison system.",
+      "description": "Rank an artist's songs or an album's tracks by picking between two at a time.",
       "applicationCategory": "MusicApplication",
       "isPartOf": {
         "@type": "WebSite",
@@ -389,6 +393,29 @@ lastError = e;
 }
 }
 throw new Error('Could not load Bandcamp page ' + url + (lastError ? ' (' + lastError.message + ')' : ''));
+};
+
+// Bandcamp pages HTML-encode text (" -> &quot;, & -> &amp;, ' -> &#39; ...),
+// so anything read out of the raw HTML has to be decoded before display.
+const decodeHtmlEntities = (str) => {
+if (!str) return str;
+const el = document.createElement('textarea');
+el.innerHTML = str;
+return el.value;
+};
+
+// Read an <meta property="og:..."> value from a Bandcamp page, decoded.
+const getBandcampMeta = (html, property) => {
+const match = html.match(new RegExp('<meta property="' + property + '" content="([^"]*)"'));
+return match ? decodeHtmlEntities(match[1]) : null;
+};
+
+// Bandcamp's og:title is "Album Name, by Artist"; keep just the album name.
+const getBandcampAlbumTitle = (html) => {
+const title = getBandcampMeta(html, 'og:title');
+const artist = getBandcampMeta(html, 'og:site_name');
+if (title && artist && title.endsWith(', by ' + artist)) return title.slice(0, -(', by ' + artist).length);
+return title;
 };
 
 const jsonpRequest = (url) => {
@@ -1166,11 +1193,11 @@ setSearch(s => ({ ...s, artistName: url }));
 await handleBandcampArtist(url);
 }
 } else if (isSpotifyUrl(url)) {
-setSearch(s => ({ ...s, error: 'Spotify import is not yet supported. Coming soon!' }));
+setSearch(s => ({ ...s, error: 'Spotify import is not supported yet. Only Bandcamp links work for now.' }));
 } else if (isAppleMusicUrl(url)) {
-setSearch(s => ({ ...s, error: 'Apple Music URL import is not yet supported. Coming soon!' }));
+setSearch(s => ({ ...s, error: 'Apple Music import is not supported yet. Only Bandcamp links work for now.' }));
 } else if (isDeezerUrl(url)) {
-setSearch(s => ({ ...s, error: 'Deezer import is not yet supported. Coming soon!' }));
+setSearch(s => ({ ...s, error: 'Deezer import is not supported yet. Only Bandcamp links work for now.' }));
 } else {
 setSearch(s => ({ ...s, error: 'Unsupported URL. Please use Bandcamp, Spotify, Apple Music, or Deezer links.' }));
 }
@@ -1182,8 +1209,7 @@ setSearch(s => ({ ...s, loading: true, error: '' }));
 try {
 const html = await fetchBandcampHtml(url);
 
-const artistMatch = html.match(/<meta property="og:site_name" content="([^"]+)"/);
-const artistName = artistMatch ? artistMatch[1] : 'Unknown Artist';
+const artistName = getBandcampMeta(html, 'og:site_name') || 'Unknown Artist';
 
 const albumLinks = html.match(/href="([^"]*\/album\/[^"]+)"/g);
 if (!albumLinks || albumLinks.length === 0) {
@@ -1204,14 +1230,14 @@ const albums = [];
 for (let albumUrl of Array.from(uniqueAlbums).slice(0, 20)) {
 try {
 const albumHtml = await fetchBandcampHtml(albumUrl);
-const albumTitleMatch = albumHtml.match(/<meta property="og:title" content="([^"]+)"/);
-const albumImageMatch = albumHtml.match(/<meta property="og:image" content="([^"]+)"/);
+const albumTitle = getBandcampAlbumTitle(albumHtml);
+const albumImage = getBandcampMeta(albumHtml, 'og:image');
 
-if (albumTitleMatch) {
+if (albumTitle) {
 albums.push({
-collectionName: albumTitleMatch[1],
+collectionName: albumTitle,
 artistName: artistName,
-artworkUrl100: albumImageMatch ? albumImageMatch[1] : null,
+artworkUrl100: albumImage,
 collectionId: albumUrl,
 bandcampUrl: albumUrl,
 type: 'album',
@@ -1241,9 +1267,9 @@ setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
 try {
 const html = await fetchBandcampHtml(url);
 
-const titleMatch = html.match(/<meta property="og:title" content="([^"]+)"/);
-const artistMatch = html.match(/<meta property="og:site_name" content="([^"]+)"/);
-const imageMatch = html.match(/<meta property="og:image" content="([^"]+)"/);
+const albumTitle = getBandcampAlbumTitle(html) || 'Unknown Album';
+const albumArtist = getBandcampMeta(html, 'og:site_name') || 'Unknown Artist';
+const albumImage = getBandcampMeta(html, 'og:image');
 
 let tralbumData = null;
 
@@ -1260,7 +1286,7 @@ if (!tralbumData) {
 const dataMatch = html.match(/data-tralbum="([^"]+)"/);
 if (dataMatch) {
 try {
-const decoded = dataMatch[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+const decoded = decodeHtmlEntities(dataMatch[1]);
 tralbumData = JSON.parse(decoded);
 } catch (e) {
 console.error('Failed to parse data-tralbum:', e);
@@ -1289,8 +1315,8 @@ return;
 
 const uniqueTracks = validTracks.map((track) => ({
 name: track.title,
-artwork: imageMatch ? imageMatch[1] : null,
-albumName: titleMatch ? titleMatch[1] : 'Unknown Album',
+artwork: albumImage,
+albumName: albumTitle,
 color: '#ff0080',
 previewUrl: track.file?.['mp3-128'] || null
 }));
@@ -1300,16 +1326,16 @@ const shuffledIndices = shuffleArray(uniqueTracks.map((_, idx) => idx));
 setState(s => ({
 ...s,
 selectedArtist: {
-collectionName: titleMatch ? titleMatch[1] : 'Unknown Album',
-artistName: artistMatch ? artistMatch[1] : 'Unknown Artist',
+collectionName: albumTitle,
+artistName: albumArtist,
 bandcampUrl: url,
 source: 'bandcamp'
 },
 songData: uniqueTracks,
 songs: uniqueTracks.map(t => t.name),
 usedAlbums: [{
-name: titleMatch ? titleMatch[1] : 'Unknown Album',
-artist: artistMatch ? artistMatch[1] : 'Unknown Artist'
+name: albumTitle,
+artist: albumArtist
 }],
 stage: 'sorting'
 }));
@@ -1344,11 +1370,11 @@ const searchArtistOrAlbum = async () => {
 const searchValue = state.mode === 'artist' ? search.artistName.trim() : search.albumName.trim();
 
 if (state.mode === 'artist' && !searchValue) {
-setSearch(s => ({ ...s, error: 'Please enter an artist name' }));
+setSearch(s => ({ ...s, error: 'Type an artist name first.' }));
 return;
 }
 if (state.mode === 'album' && !searchValue) {
-setSearch(s => ({ ...s, error: 'Please enter an album name' }));
+setSearch(s => ({ ...s, error: 'Type an album name first.' }));
 return;
 }
 
@@ -1521,7 +1547,7 @@ return;
 setSearch(s => ({ ...s, suggestions: uniqueAlbums.map(a => ({ ...a, type: 'album' })), loading: false }));
 }
 } catch (err) {
-setSearch(s => ({ ...s, error: 'Failed to fetch data. Please try again.', loading: false }));
+setSearch(s => ({ ...s, error: 'Could not reach the music search. Try again in a moment.', loading: false }));
 }
 };
 
@@ -1545,7 +1571,7 @@ setRankingTabs(prev => prev.map(t => t.id === activeTabId
 setState(s => ({ ...s, selectedArtist: artist, albums: artistAlbums, selectedAlbums: new Set(), stage: 'selectAlbums' }));
 setSearch(s => ({ ...s, loadingSongs: false, suggestions: [] }));
 } catch (err) {
-setSearch(s => ({ ...s, error: 'Failed to fetch albums.', loadingSongs: false }));
+setSearch(s => ({ ...s, error: 'Could not load the albums. Try again in a moment.', loadingSongs: false }));
 }
 };
 
@@ -1585,7 +1611,7 @@ setSearch(s => ({ ...s, loadingSongs: false, suggestions: [], albumName: '', alb
 setShowAlbumSearch(false);
 }
 } catch (err) {
-setSearch(s => ({ ...s, error: 'Failed to fetch songs.', loadingSongs: false }));
+setSearch(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.', loadingSongs: false }));
 }
 };
 
@@ -1599,7 +1625,7 @@ setSorting({ sortedIndices: shuffledIndices, i: 0, j: 0, comparisons: 0, autoSki
 
 const startRankingFromAlbumTabs = async () => {
 const readyTabs = rankingTabs.filter(t => t.ready);
-if (readyTabs.length === 0) { setSearch(s => ({ ...s, error: 'Please select at least one album first.' })); return; }
+if (readyTabs.length === 0) { setSearch(s => ({ ...s, error: 'Pick at least one album first.' })); return; }
 setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
 try {
 const seenSongs = new Map();
@@ -1614,7 +1640,7 @@ setState(s => ({ ...s, songData: uniqueTracks, songs: uniqueTracks.map(t => t.na
 const totalComparisons = (uniqueTracks.length * (uniqueTracks.length - 1)) / 2;
 setSorting({ sortedIndices: shuffledIndices, i: 0, j: 0, comparisons: 0, autoSkipped: 0, preferences: {}, history: [], skippedPairs: new Set(), winCounts: {}, lossCounts: {}, lastEstimateUpdate: 0, estimatedRemaining: totalComparisons, notificationShownFor: new Set(), pinnedTop: new Set(), pinnedBottom: new Set() });
 setSearch(s => ({ ...s, loadingSongs: false }));
-} catch (err) { setSearch(s => ({ ...s, error: 'Failed to start ranking.', loadingSongs: false })); }
+} catch (err) { setSearch(s => ({ ...s, error: 'Could not start the ranking. Try again.', loadingSongs: false })); }
 };
 
 const startRankingFromArtistTabs = async (activeTabSelectionOverride) => {
@@ -1624,7 +1650,7 @@ const tabsWithSaved = activeTabSelectionOverride !== undefined
 ? rankingTabs.map(t => t.id === activeTabId ? { ...t, selectedAlbums: activeTabSelectionOverride } : t)
 : rankingTabs;
 const validTabs = tabsWithSaved.filter(t => t.artist && t.selectedAlbums && t.selectedAlbums.size > 0);
-if (validTabs.length === 0) { setSearch(s => ({ ...s, error: 'Please select at least one album.' })); return; }
+if (validTabs.length === 0) { setSearch(s => ({ ...s, error: 'Pick at least one album first.' })); return; }
 setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
 try {
 const allTracks = [];
@@ -1656,12 +1682,12 @@ setState(s => ({ ...s, songData: uniqueTracks, songs: uniqueTracks.map(t => t.na
 const totalComparisons = (uniqueTracks.length * (uniqueTracks.length - 1)) / 2;
 setSorting({ sortedIndices: shuffledIndices, i: 0, j: 0, comparisons: 0, autoSkipped: 0, preferences: {}, history: [], skippedPairs: new Set(), winCounts: {}, lossCounts: {}, lastEstimateUpdate: 0, estimatedRemaining: totalComparisons, notificationShownFor: new Set(), pinnedTop: new Set(), pinnedBottom: new Set() });
 setSearch(s => ({ ...s, loadingSongs: false }));
-} catch (err) { setSearch(s => ({ ...s, error: 'Failed to fetch songs.', loadingSongs: false })); }
+} catch (err) { setSearch(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.', loadingSongs: false })); }
 };
 
 const proceedWithSelectedAlbums = async () => {
 if (state.selectedAlbums.size === 0) {
-setSearch(s => ({ ...s, error: 'Please select at least one album.' }));
+setSearch(s => ({ ...s, error: 'Pick at least one album first.' }));
 return;
 }
 
@@ -1751,7 +1777,7 @@ pinnedBottom: new Set()
 
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) {
-setSearch(s => ({ ...s, error: 'Failed to fetch songs.', loadingSongs: false }));
+setSearch(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.', loadingSongs: false }));
 }
 };
 
@@ -1796,13 +1822,13 @@ notificationShownFor: new Set([...s.notificationShownFor, notificationKey])
 
 if (type === 'win') {
 setNotification({
-message: `"${songName}" is performing really well!`,
+message: `"${songName}" keeps winning. Move it to the top?`,
 type: 'trending-up',
 songIdx: idx
 });
 } else {
 setNotification({
-message: `"${songName}" seems to be struggling.`,
+message: `"${songName}" keeps losing. Move it to the bottom?`,
 type: 'trending-down',
 songIdx: idx
 });
@@ -2817,7 +2843,7 @@ console.error('Failed to save tierlist data:', e);
 }
 
 // Open tierlist in new tab
-window.open('tierlist.html', '_blank');
+window.open('/tierlist', '_blank');
 setShowTierlistExport(false);
 };
 
@@ -2894,7 +2920,7 @@ className="group bg-white/5 hover:bg-white/10 backdrop-blur-2xl rounded-3xl p-12
 <Music className="w-24 h-24 text-white group-hover:scale-110 transition-transform" />
 <h2 className="text-3xl font-bold text-white">Rank Artist</h2>
 <p className="text-gray-300 text-lg text-center">
-Compare all songs from your favorite artist
+Compare all songs from your favourite artist
 </p>
 <ChevronRight className="w-8 h-8 text-white/70 group-hover:text-white" />
 </div>
@@ -3526,7 +3552,7 @@ View Current Rankings
 <X className="w-6 h-6 text-white" />
 </button>
 </div>
-<p className="text-gray-300 mb-4">This is a snapshot of your current ranking. Keep comparing to finalize!</p>
+<p className="text-gray-300 mb-4">This is your ranking so far. Keep picking to finish it.</p>
 <div className="space-y-2 overflow-y-auto pr-2 flex-1">
 {sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx)).map((songIdx, rank) => (
 <div
@@ -3663,7 +3689,7 @@ onClick={copyToClipboard}
 className={`px-4 py-4 text-white rounded-xl font-semibold border flex flex-col items-center justify-center gap-1 transition-all ${copyStatus === 'copied' ? 'bg-green-500/20 border-green-500/40' : copyStatus === 'error' ? 'bg-red-500/20 border-red-500/40' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
 >
 {copyStatus === 'copied'
-? <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7"/></svg><span className="text-sm">Copied!</span></>
+? <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7"/></svg><span className="text-sm">Copied</span></>
 : copyStatus === 'error'
 ? <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/></svg><span className="text-sm">Failed</span></>
 : <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg><span className="text-sm">Copy</span></>
@@ -3725,7 +3751,7 @@ className="p-2 hover:bg-white/10 rounded-lg"
 </div>
 
 <p className="text-gray-300 mb-4">
-Paste a URL from Bandcamp (artist or album). Support for Spotify, Apple Music, and Deezer coming soon!
+Paste a Bandcamp artist or album link.
 </p>
 
 <input
@@ -3836,7 +3862,7 @@ onclick="if(event.target===this){this.classList.add('hidden');document.body.styl
 <div class="rounded-3xl p-6 shadow-2xl"
 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
 <div class="flex items-center justify-between mb-4">
-<h3 class="text-2xl font-bold text-white">Ranker — Help</h3>
+<h3 class="text-2xl font-bold text-white">Help</h3>
 <button
 onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
 class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
@@ -3858,83 +3884,72 @@ style="background: rgba(255,255,255,0.1);">
 <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
 <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-What is Ranker?
+What is this?
 </h4>
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-<p data-help-text="Ranker is a comparison-based sorting tool that builds a definitive ranked list of songs or albums by asking you to pick your favourite from two options at a time. Instead of staring at a blank list trying to decide where everything goes, you just answer one simple question repeatedly until everything is sorted.">Ranker is a comparison-based sorting tool that builds a definitive ranked list of songs or albums by asking you to pick your favourite from two options at a time. Instead of staring at a blank list trying to decide where everything goes, you just answer one simple question repeatedly until everything is sorted.</p><p data-help-text="It works for any size catalogue — from a single 10-track album up to an artist's entire discography spanning hundreds of songs.">It works for any size catalogue — from a single 10-track album up to an artist's entire discography spanning hundreds of songs.</p>
+    <p data-help-text="Ranking a whole discography in your head is hard. Ranker shows you two songs at a time and you pick the one you like more. Keep going and you end up with a full ranked list.">Ranking a whole discography in your head is hard. Ranker shows you two songs at a time and you pick the one you like more. Keep going and you end up with a full ranked list.</p><p data-help-text="It works for a single album or an artist's entire catalogue.">It works for a single album or an artist's entire catalogue.</p>
 </div>
 </div>
 <div data-help-section="algorithm" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
 <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
 <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-How the Algorithm Works
+How it works
 </h4>
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-<p data-help-text="The ranker uses an optimised merge sort with transitive inference. That means:">The ranker uses an optimised merge sort with transitive inference. That means:</p><p data-help-text="1. You compare two items and pick your favourite — your choice is recorded as a preference.">1. You compare two items and pick your favourite — your choice is recorded as a preference.</p><p data-help-text="2. The algorithm uses those preferences to bubble items toward their correct position.">2. The algorithm uses those preferences to bubble items toward their correct position.</p><p data-help-text="3. Crucially, if you've said A > B and B > C, the algorithm already knows A > C without asking you. These inferred comparisons are skipped automatically, cutting down the total number of picks you need to make significantly.">3. Crucially, if you've said A > B and B > C, the algorithm already knows A > C without asking you. These inferred comparisons are skipped automatically, cutting down the total number of picks you need to make significantly.</p><p data-help-text="4. A progress counter shows how many comparisons remain. For a 50-song catalogue expect roughly 150–250 picks. For 100 songs expect roughly 400–600.">4. A progress counter shows how many comparisons remain. For a 50-song catalogue expect roughly 150–250 picks. For 100 songs expect roughly 400–600.</p><p data-help-text="Tip: try to stay consistent. If you contradict yourself too often (e.g. pick A over B, then later B over A) the algorithm has to make judgment calls and the final ranking can drift slightly from your true preferences.">Tip: try to stay consistent. If you contradict yourself too often (e.g. pick A over B, then later B over A) the algorithm has to make judgment calls and the final ranking can drift slightly from your true preferences.</p>
+    <p data-help-text="It's a merge sort that remembers your answers. If you've said A beats B and B beats C, it already knows A beats C and won't ask. The longer the list, the more picks that saves.">It's a merge sort that remembers your answers. If you've said A beats B and B beats C, it already knows A beats C and won't ask. The longer the list, the more picks that saves.</p><p data-help-text="Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.">Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.</p>
 </div>
 </div>
 <div data-help-section="modes" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
 <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
 <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-Rank Artist vs Rank Album
+Choosing what to rank
 </h4>
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-<p data-help-text="<strong>Rank Artist</strong> — Search for an artist by name. Their albums load with checkboxes — pick which ones to include, then hit Start Ranking. Songs from all selected albums are pooled together for one big ranking."><strong>Rank Artist</strong> — Search for an artist by name. Their albums load with checkboxes — pick which ones to include, then hit Start Ranking. Songs from all selected albums are pooled together for one big ranking.</p>
-<p data-help-text="<strong>Multiple artists</strong> — On the album selection screen, click Add Another Artist. A tab bar appears at the top — your first artist gets its own tab and a new empty tab opens for your next search. Each tab has its own album selection; switch between them at any time and your checkboxes are remembered. The + button in the tab bar adds more artists. Click the ✕ on a tab to remove that artist. When you're ready, Start Ranking combines every selected album across all artist tabs into one single ranking."><strong>Multiple artists</strong> — On the album selection screen, click Add Another Artist. A tab bar appears at the top — your first artist gets its own tab and a new empty tab opens for your next search. Each tab has its own album selection; switch between them at any time and your checkboxes are remembered. The + button in the tab bar adds more artists. Click the ✕ on a tab to remove that artist. When you're ready, Start Ranking combines every selected album across all artist tabs into one single ranking.</p>
-<p data-help-text="<strong>Rank Album</strong> — Search for a specific album by name (with optional artist and year fields to narrow results). Once you pick an album, it appears as a confirmed tab with its track count. Hit Start Ranking to rank just that album, or add more first."><strong>Rank Album</strong> — Search for a specific album by name (with optional artist and year fields to narrow results). Once you pick an album, it appears as a confirmed tab with its track count. Hit Start Ranking to rank just that album, or add more first.</p>
-<p data-help-text="<strong>Multiple albums</strong> — After picking your first album, a tab bar appears and the search fields collapse. Your first album appears as a ready tab. Click Add Another Album (or the + in the tab bar) to open a new tab and bring the search back — once you pick a second album it locks in and the search hides again. Each tab shows the album name with a ✕ to remove it. Removing all tabs brings the search back automatically. When ready, Start Ranking merges all queued albums into one combined ranking."><strong>Multiple albums</strong> — After picking your first album, a tab bar appears and the search fields collapse. Your first album appears as a ready tab. Click Add Another Album (or the + in the tab bar) to open a new tab and bring the search back — once you pick a second album it locks in and the search hides again. Each tab shows the album name with a ✕ to remove it. Removing all tabs brings the search back automatically. When ready, Start Ranking merges all queued albums into one combined ranking.</p>
-<p data-help-text="<strong>Exclusions</strong> — Before or during ranking you can exclude any song via right-click → Exclude Song. Excluded songs are removed from all future comparisons and don't appear in the final results. You can view and re-include them at any time from the results screen."><strong>Exclusions</strong> — Before or during ranking you can exclude any song via right-click → Exclude Song. Excluded songs are removed from all future comparisons and don't appear in the final results. You can view and re-include them at any time from the results screen.</p>
+    <p data-help-text="<strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking."><strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking.</p><p data-help-text="<strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist."><strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist.</p><p data-help-text="<strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together."><strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together.</p><p data-help-text="<strong>Import URL:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music."><strong>Import URL:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music.</p>
 </div>
 </div>
 <div data-help-section="controls" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
 <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
 <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-Controls During Ranking
+While ranking
 </h4>
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-<p data-help-text="<strong>Choosing</strong> — Click (or tap) the song card you prefer. It immediately advances to the next comparison."><strong>Choosing</strong> — Click (or tap) the song card you prefer. It immediately advances to the next comparison.</p><p data-help-text="<strong>Preview</strong> — Each card has a play button. Pressing it plays a 30-second audio preview via Apple Music. Only one preview plays at a time — starting a new one stops the previous. Preview availability depends on Apple Music having a clip for that track."><strong>Preview</strong> — Each card has a play button. Pressing it plays a 30-second audio preview via Apple Music. Only one preview plays at a time — starting a new one stops the previous. Preview availability depends on Apple Music having a clip for that track.</p><p data-help-text="<strong>Undo</strong> — Changed your mind about the last pick? Hit the Undo button to step back one comparison. You can undo multiple times to retrace your steps."><strong>Undo</strong> — Changed your mind about the last pick? Hit the Undo button to step back one comparison. You can undo multiple times to retrace your steps.</p><p data-help-text="<strong>Skip</strong> — If you genuinely cannot choose between two songs, hit Skip. The algorithm will try to infer the answer from your other choices. If it can eventually determine the order transitively, it will — and that comparison won't come back. If it can't infer it, the pair will reappear later."><strong>Skip</strong> — If you genuinely cannot choose between two songs, hit Skip. The algorithm will try to infer the answer from your other choices. If it can eventually determine the order transitively, it will — and that comparison won't come back. If it can't infer it, the pair will reappear later.</p><p data-help-text="<strong>Right-click a card</strong> — Opens a context menu with three options: Mark as Best (instantly places that song at #1, above all others), Mark as Worst (instantly places it last), and Exclude Song (removes it from the ranking entirely)."><strong>Right-click a card</strong> — Opens a context menu with three options: Mark as Best (instantly places that song at #1, above all others), Mark as Worst (instantly places it last), and Exclude Song (removes it from the ranking entirely).</p><p data-help-text="<strong>Smart notifications</strong> — When a song is obviously trending toward the top or bottom based on your picks so far, a toast notification appears offering you a shortcut to move it all the way to #1 or last place immediately — saving you many comparisons."><strong>Smart notifications</strong> — When a song is obviously trending toward the top or bottom based on your picks so far, a toast notification appears offering you a shortcut to move it all the way to #1 or last place immediately — saving you many comparisons.</p>
+    <p data-help-text="<strong>Pick:</strong> click the song you prefer."><strong>Pick:</strong> click the song you prefer.</p><p data-help-text="<strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one."><strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one.</p><p data-help-text="<strong>Undo:</strong> takes back your last pick. You can undo more than once."><strong>Undo:</strong> takes back your last pick. You can undo more than once.</p><p data-help-text="<strong>Skip:</strong> can't decide? Skip it. Ranker tries to work it out from your other picks, and if it can't, it asks again later."><strong>Skip:</strong> can't decide? Skip it. Ranker tries to work it out from your other picks, and if it can't, it asks again later.</p><p data-help-text="<strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking."><strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking.</p><p data-help-text="<strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you."><strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you.</p><p data-help-text="<strong>View Current Rankings:</strong> shows the order so far without finishing."><strong>View Current Rankings:</strong> shows the order so far without finishing.</p>
 </div>
 </div>
 <div data-help-section="results" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
 <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
 <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-Viewing Results
+Results
 </h4>
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-<p data-help-text="<strong>Results screen</strong> — Once sorting is complete, your full ranked list appears. Songs are numbered from #1 (best) to last. Each entry shows the album artwork, song title, and album name."><strong>Results screen</strong> — Once sorting is complete, your full ranked list appears. Songs are numbered from #1 (best) to last. Each entry shows the album artwork, song title, and album name.</p><p data-help-text="<strong>Grid vs List view</strong> — Toggle between a compact grid view (artwork-focused) and a detailed list view (with numbering and album info) using the view toggle button."><strong>Grid vs List view</strong> — Toggle between a compact grid view (artwork-focused) and a detailed list view (with numbering and album info) using the view toggle button.</p><p data-help-text="<strong>Progress during sort</strong> — While ranking is still in progress you can click Show Results at any time to see the current partial ordering — useful if you want a preview before finishing."><strong>Progress during sort</strong> — While ranking is still in progress you can click Show Results at any time to see the current partial ordering — useful if you want a preview before finishing.</p>
+    <p data-help-text="When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks.">When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks.</p>
 </div>
 </div>
 <div data-help-section="saving" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
 <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
 <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-Saving & Exporting
+Saving and exporting
 </h4>
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-<p data-help-text="<strong>Auto-save</strong> — Your session auto-saves to localStorage every 5 comparisons. If you accidentally close the tab or your browser crashes, you can resume from the auto-save panel which shows your recent sessions."><strong>Auto-save</strong> — Your session auto-saves to localStorage every 5 comparisons. If you accidentally close the tab or your browser crashes, you can resume from the auto-save panel which shows your recent sessions.</p>
-<p data-help-text="<strong>Save Progress JSON</strong> — Click Save Progress to download a JSON snapshot of your entire session — all comparisons made so far, current sort state, and the song list. You can load this back in later to continue exactly where you left off."><strong>Save Progress JSON</strong> — Click Save Progress to download a JSON snapshot of your entire session — all comparisons made so far, current sort state, and the song list. You can load this back in later to continue exactly where you left off.</p>
-<p data-help-text="<strong>Load Save</strong> — Click Load Save and select a previously exported JSON file to resume a saved session."><strong>Load Save</strong> — Click Load Save and select a previously exported JSON file to resume a saved session.</p>
-<p data-help-text="<strong>Export PDF</strong> — Downloads a nicely formatted PDF of your final ranked list, numbered from 1 to last."><strong>Export PDF</strong> — Downloads a nicely formatted PDF of your final ranked list, numbered from 1 to last.</p>
-<p data-help-text="<strong>Export TXT</strong> — Downloads a plain text file of the ranked list — one song per line with its rank number."><strong>Export TXT</strong> — Downloads a plain text file of the ranked list — one song per line with its rank number.</p>
-<p data-help-text="<strong>Export PNG</strong> — Downloads a screenshot of the results page as a PNG image, ready to share."><strong>Export PNG</strong> — Downloads a screenshot of the results page as a PNG image, ready to share.</p>
-<p data-help-text="<strong>Copy to Clipboard</strong> — Copies the ranked list as plain text directly to your clipboard, ready to paste anywhere. The button turns green briefly to confirm it worked."><strong>Copy to Clipboard</strong> — Copies the ranked list as plain text directly to your clipboard, ready to paste anywhere. The button turns green briefly to confirm it worked.</p>
-<p data-help-text="<strong>Send to Tier List</strong> — After completing a ranking, click Send to Tier List to automatically create a new tier list where songs are placed into tiers (S through F) based on their rank percentile. Opens in a new tab in songs mode without affecting your existing tier lists."><strong>Send to Tier List</strong> — After completing a ranking, click Send to Tier List to automatically create a new tier list where songs are placed into tiers (S through F) based on their rank percentile. Opens in a new tab in songs mode without affecting your existing tier lists.</p>
+    <p data-help-text="<strong>Auto-save:</strong> your progress is saved in your browser every 5 picks, so closing the tab doesn't lose anything."><strong>Auto-save:</strong> your progress is saved in your browser every 5 picks, so closing the tab doesn't lose anything.</p><p data-help-text="<strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device."><strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device.</p><p data-help-text="<strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere."><strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere.</p><p data-help-text="<strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched."><strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched.</p>
 </div>
 </div>
 </div>

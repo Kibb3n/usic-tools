@@ -12,8 +12,7 @@
     <title>Topsters — µsic tools</title>
 
     <!-- SEO -->
-    <meta name="description" content="Build beautiful album collages with µsic tools' topsters maker. Search for albums, arrange them in a grid, and export your chart as an image to share.">
-    <meta name="keywords" content="topsters, album collage, album chart, music collage maker, album grid, favourite albums, music chart maker, usic tools">
+    <meta name="description" content="Make a topsters chart, a grid of your favourite album covers. Custom grids, Top 42, Top 100 and About You layouts, downloaded as an image.">
     <meta name="author" content="kibben">
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="https://usic-tools.vercel.app/topsters">
@@ -22,14 +21,19 @@
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://usic-tools.vercel.app/topsters">
     <meta property="og:title" content="Topsters — µsic tools">
-    <meta property="og:description" content="Build and export beautiful album collages. Search for albums, arrange your grid, and share your chart.">
+    <meta property="og:description" content="Make a grid of your favourite album covers and download it as an image.">
     <meta property="og:site_name" content="µsic tools">
+    <meta property="og:image" content="https://usic-tools.vercel.app/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The µsic tools homepage">
 
     <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:url" content="https://usic-tools.vercel.app/topsters">
     <meta name="twitter:title" content="Topsters — µsic tools">
-    <meta name="twitter:description" content="Build and export beautiful album collages. Search for albums, arrange your grid, and share your chart.">
+    <meta name="twitter:description" content="Make a grid of your favourite album covers and download it as an image.">
+    <meta name="twitter:image" content="https://usic-tools.vercel.app/og-image.png">
 
     <!-- Structured Data -->
     <script type="application/ld+json">
@@ -38,7 +42,7 @@
       "@type": "WebApplication",
       "name": "Topsters — µsic tools",
       "url": "https://usic-tools.vercel.app/topsters",
-      "description": "An album collage maker — search for albums, arrange them in a grid, and export your chart as an image.",
+      "description": "A topsters chart maker: a grid of album covers in custom, Top 42, Top 100 and About You layouts.",
       "applicationCategory": "MusicApplication",
       "isPartOf": {
         "@type": "WebSite",
@@ -2595,7 +2599,7 @@
                     openAlert('No image was found in the clipboard.', 'Nothing to Paste');
                 } catch (err) {
                     console.error('Failed to read clipboard:', err);
-                    openAlert('Failed to paste from clipboard. Make sure you have copied an image.', 'Paste Failed');
+                    openAlert('Could not read your clipboard. Copy an image and try again.', 'Paste Failed');
                 }
             }, []);
 
@@ -2634,7 +2638,7 @@
                                             type="text"
                                             value={renameTitle}
                                             onChange={(e) => setRenameTitle(e.target.value)}
-                                            placeholder="Enter album title"
+                                            placeholder="Album title"
                                             className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                             autoFocus
                                         />
@@ -2645,7 +2649,7 @@
                                             type="text"
                                             value={renameArtist}
                                             onChange={(e) => setRenameArtist(e.target.value)}
-                                            placeholder="Enter artist name"
+                                            placeholder="Artist"
                                             className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                         />
                                     </div>
@@ -2679,13 +2683,13 @@
                                 <h3 className="text-xl font-bold text-white mb-4">Edit Slot</h3>
                                 <div className="space-y-3 mb-6">
                                     <div>
-                                        <label className="block text-white text-sm font-medium mb-2">List Descriptor</label>
+                                        <label className="block text-white text-sm font-medium mb-2">Label</label>
                                         <input
                                             type="text"
                                             value={renameAboutYouLabel}
                                             onChange={(e) => setRenameAboutYouLabel(e.target.value)}
                                             onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); if (e.key === 'Escape') { setRenameAboutYouIndex(null); setRenameAboutYouLabel(''); setRenameAboutYouTitle(''); setRenameAboutYouArtist(''); } }}
-                                            placeholder="Enter descriptor label"
+                                            placeholder="Label"
                                             className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                             autoFocus
                                         />
@@ -2699,7 +2703,7 @@
                                                     value={renameAboutYouTitle}
                                                     onChange={(e) => setRenameAboutYouTitle(e.target.value)}
                                                     onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); }}
-                                                    placeholder="Enter album title"
+                                                    placeholder="Album title"
                                                     className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                                 />
                                             </div>
@@ -2710,7 +2714,7 @@
                                                     value={renameAboutYouArtist}
                                                     onChange={(e) => setRenameAboutYouArtist(e.target.value)}
                                                     onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); }}
-                                                    placeholder="Enter artist name"
+                                                    placeholder="Artist"
                                                     className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                                 />
                                             </div>
@@ -2797,7 +2801,7 @@
                                             type="text"
                                             value={customTitle}
                                             onChange={(e) => setCustomTitle(e.target.value)}
-                                            placeholder="Enter album title"
+                                            placeholder="Album title"
                                             className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                             autoFocus
                                         />
@@ -2808,7 +2812,7 @@
                                             type="text"
                                             value={customArtist}
                                             onChange={(e) => setCustomArtist(e.target.value)}
-                                            placeholder="Enter artist name"
+                                            placeholder="Artist"
                                             className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                         />
                                     </div>
@@ -3078,7 +3082,7 @@
                                                                     if (!val.trim()) setSearchResults([]);
                                                                 }}
                                                                 onKeyPress={(e) => e.key === 'Enter' && searchAlbums()}
-                                                                placeholder="Album Name"
+                                                                placeholder="Album name..."
                                                                 className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                                             />
                                                             <div className="flex gap-2">
@@ -3087,7 +3091,7 @@
                                                                     value={advSearch.artist}
                                                                     onChange={(e) => setAdvSearch({ ...advSearch, artist: e.target.value })}
                                                                     onKeyPress={(e) => e.key === 'Enter' && searchAlbums()}
-                                                                    placeholder="Artist (Optional)"
+                                                                    placeholder="Artist (optional)"
                                                                     className="flex-[2] min-w-0 px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50 text-sm"
                                                                 />
                                                                 <input
@@ -3110,7 +3114,7 @@
                                                                 if (!val.trim()) { setArtistResults([]); setSelectedArtist(null); setArtistCatalog([]); }
                                                             }}
                                                             onKeyPress={(e) => e.key === 'Enter' && searchAlbums()}
-                                                            placeholder="Artist Name"
+                                                            placeholder="Artist name..."
                                                             className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                                         />
                                                     )}
@@ -3882,7 +3886,7 @@
             <div class="rounded-3xl p-6 shadow-2xl"
                 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
                 <div class="flex items-center justify-between mb-4">
-                    <h3 class="text-2xl font-bold text-white">Topsters — Help</h3>
+                    <h3 class="text-2xl font-bold text-white">Help</h3>
                     <button
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
@@ -3904,84 +3908,84 @@
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    What are Topsters?
+                                    What is this?
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Topsters are grids of album covers that show off your favourites — you've definitely seen these on social media. They originated on music forums like RateYourMusic and 4chan's /mu/ as a quick way to flex your taste. This tool lets you build, customise, and export them as a PNG ready to post anywhere.">Topsters are grids of album covers that show off your favourites — you've definitely seen these on social media. They originated on music forums like RateYourMusic and 4chan's /mu/ as a quick way to flex your taste. This tool lets you build, customise, and export them as a PNG ready to post anywhere.</p><p data-help-text="Every change you make is saved automatically to your browser so your charts will still be there if you close the tab.">Every change you make is saved automatically to your browser so your charts will still be there if you close the tab.</p>
+                                <p data-help-text="Topsters are grids of album covers showing off your favourites. They started on music forums like RateYourMusic and /mu/. Build one here and download it as an image.">Topsters are grids of album covers showing off your favourites. They started on music forums like RateYourMusic and /mu/. Build one here and download it as an image.</p><p data-help-text="Your charts save in your browser automatically.">Your charts save in your browser automatically.</p>
                             </div>
                         </div>
                         <div data-help-section="layouts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 16a1 1 0 011-1h4a1 1 0 011 1v3a1 1 0 01-1 1H5a1 1 0 01-1-1v-3zM14 16a1 1 0 011-1h4a1 1 0 011 1v3a1 1 0 01-1 1h-4a1 1 0 01-1-1v-3z"/></svg>
-                                    Layout Modes
+                                    Layouts
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Standard</strong> — Fully custom grid — use the Width and Height steppers to set any dimensions from 1×1 up to 12×12. Great for any size list you have in mind."><strong>Standard</strong> — Fully custom grid — use the Width and Height steppers to set any dimensions from 1×1 up to 12×12. Great for any size list you have in mind.</p><p data-help-text="<strong>Top 42</strong> — The classic 6×7 format popularised on /mu/. Fixed layout, no size controls needed — just fill it in."><strong>Top 42</strong> — The classic 6×7 format popularised on /mu/. Fixed layout, no size controls needed — just fill it in.</p><p data-help-text="<strong>Top 100</strong> — A 10×10 grid that expands into a pyramid of increasingly smaller cells toward the bottom, mirroring the traditional Top 100 poster format. Requires real commitment to fill."><strong>Top 100</strong> — A 10×10 grid that expands into a pyramid of increasingly smaller cells toward the bottom, mirroring the traditional Top 100 poster format. Requires real commitment to fill.</p><p data-help-text="<strong>About You</strong> — 24 labelled slots covering personality-style prompts: Favourite Album, Best Narrative, Favourite Cover, Bad Day Cure, Underrated, Overrated, Most Depressing, and more. Each label is editable — click it to rename. Great for sharing as a 'get to know me' music post."><strong>About You</strong> — 24 labelled slots covering personality-style prompts: Favourite Album, Best Narrative, Favourite Cover, Bad Day Cure, Underrated, Overrated, Most Depressing, and more. Each label is editable — click it to rename. Great for sharing as a 'get to know me' music post.</p>
+                                <p data-help-text="Pick one in the Options tab:">Pick one in the Options tab:</p><p data-help-text="<strong>Standard Grid:</strong> any size from 1×1 up to 12×12."><strong>Standard Grid:</strong> any size from 1×1 up to 12×12.</p><p data-help-text="<strong>Top 42:</strong> the classic /mu/ chart."><strong>Top 42:</strong> the classic /mu/ chart.</p><p data-help-text="<strong>Top 100:</strong> 100 slots, with the covers getting smaller the further down you go. Requires commitment."><strong>Top 100:</strong> 100 slots, with the covers getting smaller the further down you go. Requires commitment.</p><p data-help-text="<strong>About You:</strong> 24 labelled slots like Favourite Cover, Bad Day Cure, Overrated and Most Depressing. You can rename the labels too."><strong>About You:</strong> 24 labelled slots like Favourite Cover, Bad Day Cure, Overrated and Most Depressing. You can rename the labels too.</p>
                             </div>
                         </div>
                         <div data-help-section="searching" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 105 11a6 6 0 0012 0z"/></svg>
-                                    Searching for Albums
+                                    Adding albums
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Album search</strong> — Type an album name in the search bar and hit Enter or click the search button. Results are pulled from both iTunes and Last.fm simultaneously, with duplicate entries automatically merged so you don't get the same album twice."><strong>Album search</strong> — Type an album name in the search bar and hit Enter or click the search button. Results are pulled from both iTunes and Last.fm simultaneously, with duplicate entries automatically merged so you don't get the same album twice.</p><p data-help-text="<strong>Artist browse</strong> — Toggle the search mode to Artist to look up a specific artist. Select them from the results and you'll see their full discography listed — click any album to add it straight to your grid."><strong>Artist browse</strong> — Toggle the search mode to Artist to look up a specific artist. Select them from the results and you'll see their full discography listed — click any album to add it straight to your grid.</p><p data-help-text="<strong>Search filters</strong> — When in Artist mode you can optionally filter by album name or year to narrow large discographies. This is especially useful for artists with extensive back-catalogues."><strong>Search filters</strong> — When in Artist mode you can optionally filter by album name or year to narrow large discographies. This is especially useful for artists with extensive back-catalogues.</p><p data-help-text="<strong>Adding to grid</strong> — Click any search result to add it to the next empty slot. If the grid is full, the result won't be added — remove something first."><strong>Adding to grid</strong> — Click any search result to add it to the next empty slot. If the grid is full, the result won't be added — remove something first.</p><p data-help-text="<strong>Result quality</strong> — Cover images that are missing or placeholder-only are filtered out automatically, so you only see results with real artwork."><strong>Result quality</strong> — Cover images that are missing or placeholder-only are filtered out automatically, so you only see results with real artwork.</p>
+                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Click a result to put it in the next empty slot, or drag it to the slot you want.">Click a result to put it in the next empty slot, or drag it to the slot you want.</p>
                             </div>
                         </div>
                         <div data-help-section="dragging" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>
-                                    Drag & Drop
+                                    Moving albums
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Rearranging</strong> — Drag any album cover to a different slot. A blue highlight shows where it will land. If you drop it onto an occupied slot, the two albums swap positions."><strong>Rearranging</strong> — Drag any album cover to a different slot. A blue highlight shows where it will land. If you drop it onto an occupied slot, the two albums swap positions.</p><p data-help-text="<strong>Touch support</strong> — On mobile or tablet, press and hold an album cover for a moment to initiate a drag — a ghost image follows your finger. Scroll edge-detection kicks in so you can drag to slots that are off-screen."><strong>Touch support</strong> — On mobile or tablet, press and hold an album cover for a moment to initiate a drag — a ghost image follows your finger. Scroll edge-detection kicks in so you can drag to slots that are off-screen.</p><p data-help-text="<strong>Drag from search</strong> — You can also drag directly from a search result into any grid slot without it first going into the next empty slot."><strong>Drag from search</strong> — You can also drag directly from a search result into any grid slot without it first going into the next empty slot.</p>
+                                <p data-help-text="Drag a cover to another slot. Dropping it on a filled slot swaps the two, unless Replace album on drop is turned on.">Drag a cover to another slot. Dropping it on a filled slot swaps the two, unless Replace album on drop is turned on.</p><p data-help-text="On a phone, press and hold a cover to pick it up.">On a phone, press and hold a cover to pick it up.</p>
                             </div>
                         </div>
                         <div data-help-section="slotactions" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                                    Slot Actions
+                                    Editing slots
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Hover actions</strong> — Hover over any filled slot and two buttons appear in the top-right corner: a blue pencil to rename the entry and a red trash icon to remove it."><strong>Hover actions</strong> — Hover over any filled slot and two buttons appear in the top-right corner: a blue pencil to rename the entry and a red trash icon to remove it.</p><p data-help-text="<strong>Right-click</strong> — Right-clicking a filled slot opens the same rename and remove options as a context menu."><strong>Right-click</strong> — Right-clicking a filled slot opens the same rename and remove options as a context menu.</p><p data-help-text="<strong>Rename</strong> — Renaming lets you customise the display name shown in the sidebar titles list. This is useful when an album title on iTunes or Last.fm is truncated or formatted oddly. Changes are saved with your chart."><strong>Rename</strong> — Renaming lets you customise the display name shown in the sidebar titles list. This is useful when an album title on iTunes or Last.fm is truncated or formatted oddly. Changes are saved with your chart.</p><p data-help-text="<strong>Remove</strong> — Removes the album from that slot. The slot becomes empty again and can be filled by dragging or clicking a new result."><strong>Remove</strong> — Removes the album from that slot. The slot becomes empty again and can be filled by dragging or clicking a new result.</p>
+                                <p data-help-text="Hover over a cover to rename or remove it, or right-click it for the same options. Renaming changes the name shown in the album list.">Hover over a cover to rename or remove it, or right-click it for the same options. Renaming changes the name shown in the album list.</p>
                             </div>
                         </div>
                         <div data-help-section="display" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
-                                    Display Options
+                                    Options
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Show Titles</strong> — Toggle this on to display a numbered sidebar next to the grid listing every album and artist name. Clicking a title in the sidebar opens the rename dialog for that slot."><strong>Show Titles</strong> — Toggle this on to display a numbered sidebar next to the grid listing every album and artist name. Clicking a title in the sidebar opens the rename dialog for that slot.</p><p data-help-text="<strong>Show Numbers</strong> — Overlays a small number badge on each filled slot and in each empty slot so you can easily count and reference positions."><strong>Show Numbers</strong> — Overlays a small number badge on each filled slot and in each empty slot so you can easily count and reference positions.</p><p data-help-text="<strong>Title text & colour</strong> — Edit the chart title at the top. Click the colour swatch next to it to open a colour picker and change the title text colour."><strong>Title text & colour</strong> — Edit the chart title at the top. Click the colour swatch next to it to open a colour picker and change the title text colour.</p><p data-help-text="<strong>Background colour</strong> — Click the background colour swatch to change the chart background. This affects both the live preview and the exported PNG."><strong>Background colour</strong> — Click the background colour swatch to change the chart background. This affects both the live preview and the exported PNG.</p><p data-help-text="<strong>Grid gap</strong> — A slider controls the spacing between cells. Drag it all the way left for a seamless zero-gap mosaic look, or add gap to give each cover breathing room."><strong>Grid gap</strong> — A slider controls the spacing between cells. Drag it all the way left for a seamless zero-gap mosaic look, or add gap to give each cover breathing room.</p><p data-help-text="<strong>Hide guides</strong> — Toggle grid guides off to hide the dashed borders on empty cells. Combined with zero gap, this gives the cleanest look for export."><strong>Hide guides</strong> — Toggle grid guides off to hide the dashed borders on empty cells. Combined with zero gap, this gives the cleanest look for export.</p>
+                                <p data-help-text="<strong>Title and colours:</strong> set the chart title, the text colour and the background colour."><strong>Title and colours:</strong> set the chart title, the text colour and the background colour.</p><p data-help-text="<strong>Tile gap:</strong> the space between covers. Set it to 0 for a seamless mosaic."><strong>Tile gap:</strong> the space between covers. Set it to 0 for a seamless mosaic.</p><p data-help-text="<strong>Show album list:</strong> lists every album next to the grid."><strong>Show album list:</strong> lists every album next to the grid.</p><p data-help-text="<strong>Show numbers:</strong> numbers each slot."><strong>Show numbers:</strong> numbers each slot.</p><p data-help-text="<strong>Replace album on drop:</strong> dropping a cover on a filled slot replaces it instead of swapping."><strong>Replace album on drop:</strong> dropping a cover on a filled slot replaces it instead of swapping.</p>
                             </div>
                         </div>
                         <div data-help-section="multicharts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414A1 1 0 0121 8.414V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2"/></svg>
-                                    Multiple Charts
+                                    Multiple charts
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Creating charts</strong> — Click the + button in the charts panel to create a new blank chart. Each chart has its own grid, title, colours, and settings."><strong>Creating charts</strong> — Click the + button in the charts panel to create a new blank chart. Each chart has its own grid, title, colours, and settings.</p><p data-help-text="<strong>Switching</strong> — Click any chart name in the charts panel to switch to it. Your current chart is saved automatically before switching."><strong>Switching</strong> — Click any chart name in the charts panel to switch to it. Your current chart is saved automatically before switching.</p><p data-help-text="<strong>Renaming charts</strong> — Double-click a chart name in the panel to rename it inline."><strong>Renaming charts</strong> — Double-click a chart name in the panel to rename it inline.</p><p data-help-text="<strong>Deleting charts</strong> — Click the trash icon next to a chart to delete it. You'll be asked to confirm. You can't delete the last remaining chart — there's always at least one."><strong>Deleting charts</strong> — Click the trash icon next to a chart to delete it. You'll be asked to confirm. You can't delete the last remaining chart — there's always at least one.</p><p data-help-text="<strong>Pinning charts</strong> — Pin a chart to keep it at the top of the list so it doesn't get buried if you have many charts."><strong>Pinning charts</strong> — Pin a chart to keep it at the top of the list so it doesn't get buried if you have many charts.</p>
+                                <p data-help-text="The chart menu at the top of the page shows all your charts, and + New makes another. Use the pencil to rename a chart, the bin to delete it and the pin to keep it at the top.">The chart menu at the top of the page shows all your charts, and + New makes another. Use the pencil to rename a chart, the bin to delete it and the pin to keep it at the top.</p>
                             </div>
                         </div>
                         <div data-help-section="export" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -3993,19 +3997,19 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>PNG export</strong> — Click the Download button (or press Ctrl/Cmd+E) to save the current chart as a high-quality PNG image. The exported file includes the title, grid, and sidebar titles if they are turned on — exactly what you see on screen."><strong>PNG export</strong> — Click the Download button (or press Ctrl/Cmd+E) to save the current chart as a high-quality PNG image. The exported file includes the title, grid, and sidebar titles if they are turned on — exactly what you see on screen.</p><p data-help-text="Tip: for the cleanest export, turn off grid guides and set the gap to zero before downloading.">Tip: for the cleanest export, turn off grid guides and set the gap to zero before downloading.</p>
+                                <p data-help-text="<strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen."><strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen.</p><p data-help-text="<strong>Export and Import:</strong> save the chart to a file or load one back."><strong>Export and Import:</strong> save the chart to a file or load one back.</p>
                             </div>
                         </div>
                         <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
                             <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
                                 <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
                                     <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
-                                    Keyboard Shortcuts
+                                    Keyboard shortcuts
                                 </h4>
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <div class="flex items-center justify-between"><span data-help-text="Undo last action">Undo last action</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">⌘/Ctrl Z</kbd></div><div class="flex items-center justify-between"><span data-help-text="Redo">Redo</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">⌘/Ctrl Shift Z  or  ⌘/Ctrl Y</kbd></div><div class="flex items-center justify-between"><span data-help-text="Export PNG">Export PNG</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">⌘/Ctrl E</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close this modal">Close this modal</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Escape</kbd></div>
+                                <div class="flex items-center justify-between"><span data-help-text="Undo">Undo</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Ctrl/Cmd Z</kbd></div><div class="flex items-center justify-between"><span data-help-text="Redo">Redo</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Ctrl/Cmd Y</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close help">Close help</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Esc</kbd></div>
                             </div>
                         </div>
                 </div>

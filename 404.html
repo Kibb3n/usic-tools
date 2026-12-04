@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <meta name="theme-color" content="#000000">
+    <meta name="robots" content="noindex">
+    <title>Not found — µsic tools</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; }
+        html, body { height: 100%; background: #000; }
+        body {
+            font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+            color: #fff;
+            overflow: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+        .blob {
+            position: absolute;
+            width: 900px;
+            height: 900px;
+            border-radius: 9999px;
+            opacity: 0.7;
+            filter: blur(64px);
+            top: 50%;
+        }
+        .blob1 {
+            background: radial-gradient(circle, #ff0080 0%, transparent 70%);
+            left: 33.333%;
+            transform: translate(-50%, -50%);
+            animation: blob1 12s ease-in-out infinite;
+        }
+        .blob2 {
+            background: radial-gradient(circle, #7928ca 0%, transparent 70%);
+            right: 33.333%;
+            transform: translate(50%, -50%);
+            animation: blob2 12s ease-in-out infinite;
+        }
+        @keyframes blob1 {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); }
+            33% { transform: translate(calc(-50% + 150px), calc(-50% + 100px)) scale(1.2); }
+            66% { transform: translate(calc(-50% - 100px), calc(-50% + 150px)) scale(0.9); }
+        }
+        @keyframes blob2 {
+            0%, 100% { transform: translate(50%, -50%) scale(1); }
+            33% { transform: translate(calc(50% - 150px), calc(-50% - 100px)) scale(0.9); }
+            66% { transform: translate(calc(50% + 100px), calc(-50% - 150px)) scale(1.2); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .blob { animation: none; }
+        }
+        main {
+            position: relative;
+            z-index: 1;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 2rem;
+        }
+        .code {
+            font-size: 0.875rem;
+            letter-spacing: 0.2em;
+            color: rgba(255, 255, 255, 0.45);
+            margin-bottom: 0.75rem;
+        }
+        h1 {
+            font-size: clamp(2.5rem, 8vw, 3.75rem);
+            font-weight: 700;
+            line-height: 1;
+            text-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+        }
+        p {
+            margin-top: 1rem;
+            color: #d1d5db;
+            font-size: 1.125rem;
+        }
+        a.home {
+            display: inline-block;
+            margin-top: 2rem;
+            padding: 0.75rem 1.5rem;
+            border-radius: 9999px;
+            color: #fff;
+            text-decoration: none;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(24px);
+            transition: background 0.2s, transform 0.2s;
+        }
+        a.home:hover { background: rgba(255, 255, 255, 0.15); transform: scale(1.04); }
+    </style>
+</head>
+
+<body>
+    <div class="blob blob1"></div>
+    <div class="blob blob2"></div>
+    <main>
+        <div class="code">404</div>
+        <h1>nothing here</h1>
+        <p>this page doesn't exist, or it moved.</p>
+        <a class="home" href="/">back to µsic tools</a>
+    </main>
+</body>
+
+</html>

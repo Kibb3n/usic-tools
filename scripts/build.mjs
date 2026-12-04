@@ -8,6 +8,7 @@
 //     assets/<page>.js, loaded with `defer` (Babel standalone also runs these
 //     scripts only after the page has parsed, so the timing matches);
 //   * the Babel standalone <script> is removed;
+//   * the Vercel Web Analytics script is added to every page;
 //   * the Tailwind Play CDN <script> is removed and a prebuilt stylesheet is
 //     linked at the end of <head>, where the CDN would have injected its styles.
 
@@ -27,6 +28,10 @@ const BROWSER_BABEL_OPTIONS = {
   plugins: ['transform-class-properties', 'transform-object-rest-spread', 'transform-flow-strip-types'],
   targets: { browsers: undefined },
 };
+
+const VERCEL_ANALYTICS = `    <script>window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };</script>
+    <script defer src="/_vercel/insights/script.js"></script>
+`;
 
 // Pages kept out of the deployed site (still in the repo, not served).
 const EXCLUDED_PAGES = new Set(['cuepoint.html']);
@@ -88,6 +93,10 @@ for (const name of htmlFiles) {
     html = html.replace(TAILWIND_CDN, '');
     html = html.replace('</head>', `    <link rel="stylesheet" href="${tailwindHref}">\n</head>`);
   }
+
+  // Vercel Web Analytics (only exists on Vercel, so it's added here rather
+  // than in the source files). Enable Analytics in the Vercel dashboard too.
+  html = html.replace('</head>', `${VERCEL_ANALYTICS}</head>`);
 
   writeFileSync(join(dist, name), html);
   console.log(`built ${name}${blockIndex ? ` (${blockIndex} JSX block)` : ''}`);
