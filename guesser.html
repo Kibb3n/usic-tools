@@ -264,8 +264,11 @@
 
         // ── RYM import (experimental) ── shared by ranker.html and guesser.html; keep the copies identical ──
         // The homepage's beta menu saves a parsed RateYourMusic export in localStorage:
-        //   { importedAt, albums: [{ artist, title, year, rating (1-10, 0 = unrated), reviewed }] }
-        // It only adds a "Recommended" section, listing picks that exist on iTunes as full albums (6+ tracks).
+        //   { importedAt, albums: [{ artist, title, year, rating (1-10, 0 = unrated), reviewed }],
+        //     recs: { rated, reviewed, artists, done } }
+        // `recs` is worked out on the homepage when the file is imported: the picks that exist on
+        // iTunes as full albums (6+ tracks), each with its iTunes item as `hit`. This page only reads
+        // it and adds a "Recommended" section; it never looks anything up itself.
         const RYM_STORAGE = 'rymImport';
         const readRymImport = () => {
             try {
@@ -273,7 +276,7 @@
                 return d && Array.isArray(d.albums) && d.albums.length ? d : null;
             } catch (_) { return null; }
         };
-        // The imported data (null if none). Follows imports and removals in other tabs.
+        // The imported data (null if none). Follows imports, removals and matching progress in other tabs.
         const useRymImport = () => {
             const [data, setData] = React.useState(readRymImport);
             React.useEffect(() => {
@@ -283,171 +286,10 @@
             }, []);
             return data;
         };
+        const rymRecs = (data) => ({ rated: [], reviewed: [], artists: [], done: false, ...(data && data.recs) });
         const rymNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&|\band\b/g, '').replace(/[^\p{L}\p{N}]/gu, '');
         const rymStars = (rating) => `${(rating / 2).toFixed(1).replace(/\.0$/, '')}/5`;
-        const rymByRating = (a, b) => b.rating - a.rating || (b.year || 0) - (a.year || 0);
-        const rymHighestRated = (data) => data.albums.filter(a => a.rating > 0).sort(rymByRating);
-        const rymReviewed = (data) => data.albums.filter(a => a.reviewed).sort(rymByRating);
-        // Artists by weighted average rating, so one 5-star album doesn't outrank ten 4.5s
-        const rymTopArtists = (data) => {
-            const rated = data.albums.filter(a => a.rating > 0);
-            if (!rated.length) return [];
-            const mean = rated.reduce((s, a) => s + a.rating, 0) / rated.length;
-            const groups = new Map();
-            for (const a of rated) {
-                const k = rymNorm(a.artist);
-                if (!k || k === 'variousartists') continue;
-                if (!groups.has(k)) groups.set(k, { name: a.artist, albums: [] });
-                groups.get(k).albums.push(a);
-            }
-            return [...groups.values()].map(g => {
-                const sum = g.albums.reduce((s, a) => s + a.rating, 0);
-                return {
-                    name: g.name,
-                    count: g.albums.length,
-                    average: sum / g.albums.length,
-                    score: (sum + 2 * mean) / (g.albums.length + 2),
-                    best: [...g.albums].sort(rymByRating)[0],
-                };
-            }).sort((a, b) => b.score - a.score || b.count - a.count);
-        };
-        const rymSameArtist = (a, b) => { const x = rymNorm(a); return !!x && x === rymNorm(b); };
-        // Recommendation lookups share a request budget so a big import stays under iTunes' rate limit
-        // (about 20 requests a minute): up to 8 straight away, then one every 3 seconds.
-        let rymTokens = 8, rymTokenTime = Date.now();
-        const rymRequest = async (url) => {
-            for (;;) {
-                const now = Date.now();
-                rymTokens = Math.min(8, rymTokens + (now - rymTokenTime) / 3000);
-                rymTokenTime = now;
-                if (rymTokens >= 1) { rymTokens -= 1; return jsonpRequest(url); }
-                await new Promise(r => setTimeout(r, (1 - rymTokens) * 3000 + 20));
-            }
-        };
-        // iTunes lookups. Network failures throw, so they aren't mistaken for "not on Apple Music".
-        const rymItunesArtist = async (name) => {
-            const data = await rymRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(name)}&entity=musicArtist&limit=10`);
-            const results = (data.results || []).filter(r => r.wrapperType === 'artist');
-            return results.find(r => rymNorm(r.artistName) === rymNorm(name)) || null;
-        };
-        // Every album iTunes has for an artist (one request per artist per page load)
-        const rymAlbumsCache = new Map();
-        const rymItunesArtistAlbums = (name) => {
-            const key = rymNorm(name);
-            if (!rymAlbumsCache.has(key)) {
-                const p = (async () => {
-                    const artist = await rymItunesArtist(name);
-                    if (!artist) return { artist: null, albums: [] };
-                    const data = await rymRequest(`https://itunes.apple.com/lookup?id=${artist.artistId}&entity=album&limit=200`);
-                    return { artist, albums: (data.results || []).filter(r => r.wrapperType === 'collection') };
-                })();
-                p.catch(() => rymAlbumsCache.delete(key));
-                rymAlbumsCache.set(key, p);
-            }
-            return rymAlbumsCache.get(key);
-        };
-        // Recommendations never include singles, EPs or anything else under 6 tracks
-        const RYM_MIN_TRACKS = 6;
-        const rymIsFullAlbum = (r) => (r.trackCount || 0) >= RYM_MIN_TRACKS && !/ - (single|ep)$/i.test(r.collectionName || '');
-        // Exact title first, then a title with extras on the end, e.g. "Kid A (Remastered)"
-        const rymMatchTitle = (albums, title) => {
-            const t = rymNorm(title);
-            if (!t) return null;
-            const full = albums.filter(rymIsFullAlbum);
-            return full.find(r => rymNorm(r.collectionName) === t) || full.find(r => rymNorm(r.collectionName).startsWith(t)) || null;
-        };
-        // Finds a full-length album on iTunes: a direct search first, then the artist's album list
-        const rymItunesAlbum = async (title, artist) => {
-            const data = await rymRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(`${artist} ${title}`)}&entity=album&limit=15`);
-            const hit = rymMatchTitle((data.results || []).filter(r => r.wrapperType === 'collection' && rymSameArtist(r.artistName, artist)), title);
-            return hit || rymMatchTitle((await rymItunesArtistAlbums(artist)).albums, title);
-        };
         const rymCover = (url, size = 300) => (url ? url.replace(/\/\d+x\d+bb\./, `/${size}x${size}bb.`) : null);
-
-        // What each recommendation resolved to, kept between visits so lists show up instantly.
-        // Found entries last 30 days, "not found" ones 7 days (albums do get added).
-        const RYM_LOOKUPS = 'rymLookups';
-        const rymLookups = (() => {
-            try {
-                const all = JSON.parse(localStorage.getItem(RYM_LOOKUPS) || '{}');
-                const now = Date.now();
-                for (const k of Object.keys(all)) if (now - all[k].t > (all[k].v ? 30 : 7) * 864e5) delete all[k];
-                return all;
-            } catch (_) { return {}; }
-        })();
-        // A failed request (usually iTunes rate limiting, ~20 requests a minute) pauses all lookups
-        // for a while instead of hiding the pick; it is tried again afterwards.
-        let rymPausedUntil = 0;
-        const RYM_PAUSE_MS = 30000;
-        const rymWithTimeout = (p) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 30000))]);
-        let rymSaveTimer = null;
-        const rymKey = (kind, it) => kind === 'artist' ? `a|${rymNorm(it.name)}` : `b|${rymNorm(it.artist)}|${rymNorm(it.title)}`;
-        // undefined = not looked up yet, null = can't be used, otherwise the iTunes item to start from
-        const rymLookup = (kind, it) => rymLookups[rymKey(kind, it)]?.v;
-        const rymInFlight = new Map();
-        const rymResolve = (kind, it) => {
-            const k = rymKey(kind, it);
-            if (!rymInFlight.has(k)) rymInFlight.set(k, rymResolveNow(kind, it, k).finally(() => rymInFlight.delete(k)));
-            return rymInFlight.get(k);
-        };
-        const rymResolveNow = async (kind, it, k) => {
-            let v = null;
-            try {
-                if (kind === 'artist') {
-                    // Usable if they have at least one full album; the card shows their top-rated one if possible
-                    const { artist, albums } = await rymWithTimeout(rymItunesArtistAlbums(it.name));
-                    const cover = (it.best && rymMatchTitle(albums, it.best.title)) || albums.find(rymIsFullAlbum);
-                    if (artist && cover) v = { artistId: artist.artistId, artistName: artist.artistName, artistLinkUrl: artist.artistLinkUrl, primaryGenreName: artist.primaryGenreName, artworkUrl100: cover.artworkUrl100 };
-                } else {
-                    const a = await rymWithTimeout(rymItunesAlbum(it.title, it.artist));
-                    if (a) v = { collectionId: a.collectionId, collectionName: a.collectionName, artistId: a.artistId, artistName: a.artistName, artworkUrl100: a.artworkUrl100, trackCount: a.trackCount, releaseDate: a.releaseDate, primaryGenreName: a.primaryGenreName, collectionType: a.collectionType };
-                }
-            } catch (_) { rymPausedUntil = Date.now() + RYM_PAUSE_MS; return; }
-            rymLookups[k] = { v, t: Date.now() };
-            clearTimeout(rymSaveTimer);
-            rymSaveTimer = setTimeout(() => { try { localStorage.setItem(RYM_LOOKUPS, JSON.stringify(rymLookups)); } catch (_) { } }, 500);
-        };
-        // The first `wanted` items of a list that exist on Apple Music, in order, looking up the rest as needed.
-        // Returns { shown: [{ rec, hit }], loading, more }.
-        const useRymResolved = (items, kind, wanted, enabled) => {
-            const [version, setVersion] = React.useState(0);
-            const [retry, setRetry] = React.useState(0);
-            const plan = React.useMemo(() => {
-                const shown = [], queue = [];
-                if (!enabled || !items) return { shown, queue, loading: false, more: false };
-                let i = 0;
-                for (; i < items.length; i++) {
-                    const v = rymLookup(kind, items[i]);
-                    if (v === undefined) break;
-                    if (v) { if (shown.length === wanted) break; shown.push({ rec: items[i], hit: v }); }
-                }
-                if (i < items.length && shown.length < wanted) {
-                    for (let j = i; j < items.length && queue.length < Math.min(10, wanted - shown.length + 3); j++) {
-                        if (rymLookup(kind, items[j]) === undefined) queue.push(items[j]);
-                    }
-                }
-                return { shown, queue, loading: queue.length > 0, more: i < items.length };
-            }, [items, kind, wanted, enabled, version]);
-            const queueKey = plan.queue.map(it => rymKey(kind, it)).join('\n');
-            React.useEffect(() => {
-                if (!plan.queue.length) return;
-                let cancelled = false;
-                const queue = [...plan.queue];
-                let timer = null;
-                const worker = async () => {
-                    while (!cancelled && queue.length && Date.now() >= rymPausedUntil) {
-                        await rymResolve(kind, queue.shift());
-                        if (!cancelled) setVersion(v => v + 1);
-                    }
-                };
-                // Two at a time keeps first-visit lookups under the rate limit more often
-                Promise.all([worker(), worker()]).then(() => {
-                    if (!cancelled && Date.now() < rymPausedUntil) timer = setTimeout(() => setRetry(r => r + 1), rymPausedUntil - Date.now() + 200);
-                });
-                return () => { cancelled = true; clearTimeout(timer); };
-            }, [queueKey, retry]);
-            return plan;
-        };
         // The albums in an artist's iTunes list that the user rated on RYM, as collectionId -> rating (1-10).
         // Used to pre-select them in the album picker.
         const rymRatingsFor = (data, artistName, albums) => {
@@ -643,7 +485,8 @@
             const [editingGame, setEditingGame] = useState(null);
             // Experimental: artist recommendations from an imported RYM export (see the homepage beta menu)
             const rym = useRymImport();
-            const rymArtists = useMemo(() => (rym ? rymTopArtists(rym) : null), [rym]);
+            // Top artists the homepage matched with Apple Music when the file was imported
+            const rymLists = rym ? rymRecs(rym) : null;
             const [rymCollapsed, setRymCollapsed] = useState(() => storage.get('guesser_recommended_collapsed', false));
             const dropdownRef = useRef(null);
             const colorCache = useRef({});
@@ -848,9 +691,6 @@
                 setRymCollapsed(newValue);
                 storage.set('guesser_recommended_collapsed', newValue);
             };
-
-            // Top 15 RYM artists that exist on Apple Music with at least one full album
-            const rymPlan = useRymResolved(rymArtists, 'artist', 15, !rymCollapsed && gameState.stage === 'recentGames');
 
             const toggleRecentCollapsed = () => {
                 const newValue = !recentCollapsed;
@@ -1646,7 +1486,7 @@
                                                     </div>
                                                 )}
 
-                                                {rymArtists && rymArtists.length > 0 && (
+                                                {rymLists && (
                                                     <div className="mb-6">
                                                         <button
                                                             onClick={toggleRymCollapsed}
@@ -1661,12 +1501,12 @@
 
                                                         {!rymCollapsed && (
                                                             <div className="horizontal-scroll">
-                                                                {rymPlan.shown.length === 0 && (
+                                                                {rymLists.artists.length === 0 && (
                                                                     <p className="text-sm text-white/40 py-2">
-                                                                        {rymPlan.loading ? 'Looking up on Apple Music…' : 'None of your top artists could be found on Apple Music.'}
+                                                                        {rymLists.done ? 'None of your top artists could be found on Apple Music.' : "Still matching your RYM file with Apple Music. Keep the homepage open and they'll appear here."}
                                                                     </p>
                                                                 )}
-                                                                {rymPlan.shown.map(({ rec: artist, hit }) => (
+                                                                {rymLists.artists.map(({ hit, ...artist }) => (
                                                                     <div key={artist.name} className="bg-white/10 rounded-xl border border-white/20 hover:bg-white/15 transition-all">
                                                                         <div className="p-4">
                                                                             <div className="flex items-center gap-3 mb-3">
@@ -1688,9 +1528,9 @@
                                                                         </div>
                                                                     </div>
                                                                 ))}
-                                                                {rymPlan.loading && rymPlan.shown.length > 0 && (
+                                                                {!rymLists.done && rymLists.artists.length > 0 && (
                                                                     <div className="rounded-xl border border-white/10 flex items-center justify-center px-6 text-sm text-white/40">
-                                                                        Looking up on Apple Music…
+                                                                        Still matching…
                                                                     </div>
                                                                 )}
                                                             </div>

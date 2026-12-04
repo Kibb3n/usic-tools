@@ -340,6 +340,10 @@
                             <div class="rounded-lg bg-white/5 border border-white/10 px-3 py-2.5">
                                 <p id="rymSummary" class="text-white text-sm font-medium"></p>
                                 <p id="rymDate" class="text-gray-400 text-xs mt-0.5"></p>
+                                <div id="rymMatch" class="hidden mt-2.5">
+                                    <div class="h-1 rounded-full bg-white/10 overflow-hidden mb-1.5"><div id="rymMatchBar" class="h-full bg-white/60 transition-all duration-500" style="width:0%"></div></div>
+                                    <p id="rymMatchText" class="text-gray-400 text-xs"></p>
+                                </div>
                             </div>
                             <div class="flex gap-2">
                                 <label class="flex-1 py-2 rounded-xl text-sm font-semibold text-white text-center cursor-pointer transition-colors bg-white/10 hover:bg-white/15 border border-white/15">
@@ -990,6 +994,7 @@
             const loaded = !!(data && Array.isArray(data.albums) && data.albums.length);
             document.getElementById('rymEmpty').classList.toggle('hidden', loaded);
             document.getElementById('rymLoaded').classList.toggle('hidden', !loaded);
+            renderRymMatch(loaded ? data : null);
             if (!loaded) return;
             const rated = data.albums.filter(a => a.rating > 0).length;
             const reviewed = data.albums.filter(a => a.reviewed).length;
@@ -1018,6 +1023,7 @@
                     return;
                 }
                 renderRym();
+                matchRym();
             };
             reader.onerror = () => { input.value = ''; showError("couldn't read that file. try again."); };
             reader.readAsText(file);
@@ -1025,11 +1031,228 @@
 
         function removeRym() {
             localStorage.removeItem(RYM_STORAGE);
+            rymMatchRun = null;
             document.getElementById('rymError').classList.add('hidden');
             renderRym();
         }
 
+
+        // ── Matching the import with Apple Music ──
+        // Right after an import (and whenever the homepage opens with an unfinished one), the
+        // recommendation lists are worked out here once and saved with the import as
+        // `recs: { rated, reviewed, artists, done }`, so ranker and guesser never look anything up.
+        // Only full albums (6+ tracks, no singles or EPs) that exist on iTunes are kept.
+        const RYM_TARGETS = { rated: 20, reviewed: 20, artists: 15 };
+        const RYM_MIN_TRACKS = 6;
+        const rymNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&|\band\b/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+        const rymByRating = (a, b) => b.rating - a.rating || (b.year || 0) - (a.year || 0);
+
+        // Artists by weighted average rating, so one 5-star album doesn't outrank ten 4.5s
+        function rymTopArtists(albums) {
+            const rated = albums.filter(a => a.rating > 0);
+            if (!rated.length) return [];
+            const mean = rated.reduce((s, a) => s + a.rating, 0) / rated.length;
+            const groups = new Map();
+            for (const a of rated) {
+                const k = rymNorm(a.artist);
+                if (!k || k === 'variousartists') continue;
+                if (!groups.has(k)) groups.set(k, { name: a.artist, albums: [] });
+                groups.get(k).albums.push(a);
+            }
+            return [...groups.values()].map(g => {
+                const sum = g.albums.reduce((s, a) => s + a.rating, 0);
+                return {
+                    name: g.name,
+                    count: g.albums.length,
+                    average: sum / g.albums.length,
+                    score: (sum + 2 * mean) / (g.albums.length + 2),
+                    best: [...g.albums].sort(rymByRating)[0],
+                };
+            }).sort((a, b) => b.score - a.score || b.count - a.count);
+        }
+
+        function rymJsonp(url) {
+            return new Promise((resolve, reject) => {
+                const cb = 'rym_cb_' + Math.random().toString(36).slice(2);
+                const script = document.createElement('script');
+                const done = () => { delete window[cb]; script.remove(); clearTimeout(timer); };
+                const timer = setTimeout(() => { done(); reject(new Error('timeout')); }, 20000);
+                window[cb] = (data) => { done(); resolve(data); };
+                script.onerror = () => { done(); reject(new Error('request failed')); };
+                script.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + cb;
+                document.body.appendChild(script);
+            });
+        }
+        // iTunes allows roughly 20 requests a minute: a burst of 15, then one every 2 seconds
+        let rymTokens = 15, rymTokenTime = Date.now();
+        async function rymRequest(url) {
+            for (;;) {
+                const now = Date.now();
+                rymTokens = Math.min(15, rymTokens + (now - rymTokenTime) / 2000);
+                rymTokenTime = now;
+                if (rymTokens >= 1) { rymTokens -= 1; return rymJsonp(url); }
+                await new Promise(r => setTimeout(r, (1 - rymTokens) * 2000 + 20));
+            }
+        }
+
+        const rymIsFullAlbum = (r) => (r.trackCount || 0) >= RYM_MIN_TRACKS && !/ - (single|ep)$/i.test(r.collectionName || '');
+        function rymMatchTitle(albums, title) {
+            const t = rymNorm(title);
+            if (!t) return null;
+            const full = albums.filter(rymIsFullAlbum);
+            return full.find(r => rymNorm(r.collectionName) === t) || full.find(r => rymNorm(r.collectionName).startsWith(t)) || null;
+        }
+        async function rymItunesArtist(name) {
+            const data = await rymRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(name)}&entity=musicArtist&limit=10`);
+            return (data.results || []).find(r => r.wrapperType === 'artist' && rymNorm(r.artistName) === rymNorm(name)) || null;
+        }
+        // Every album iTunes has for an artist, fetched once per artist
+        const rymAlbumsCache = new Map();
+        function rymItunesArtistAlbums(name) {
+            const key = rymNorm(name);
+            if (!rymAlbumsCache.has(key)) {
+                const p = (async () => {
+                    const artist = await rymItunesArtist(name);
+                    if (!artist) return { artist: null, albums: [] };
+                    const data = await rymRequest(`https://itunes.apple.com/lookup?id=${artist.artistId}&entity=album&limit=200`);
+                    return { artist, albums: (data.results || []).filter(r => r.wrapperType === 'collection') };
+                })();
+                p.catch(() => rymAlbumsCache.delete(key));
+                rymAlbumsCache.set(key, p);
+            }
+            return rymAlbumsCache.get(key);
+        }
+        // A direct search first, then the artist's full album list
+        async function rymFindAlbum(rec) {
+            const data = await rymRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(`${rec.artist} ${rec.title}`)}&entity=album&limit=15`);
+            const same = (data.results || []).filter(r => r.wrapperType === 'collection' && rymNorm(r.artistName) === rymNorm(rec.artist));
+            const a = rymMatchTitle(same, rec.title) || rymMatchTitle((await rymItunesArtistAlbums(rec.artist)).albums, rec.title);
+            return a && { collectionId: a.collectionId, collectionName: a.collectionName, artistId: a.artistId, artistName: a.artistName, artworkUrl100: a.artworkUrl100, trackCount: a.trackCount, releaseDate: a.releaseDate, primaryGenreName: a.primaryGenreName, collectionType: a.collectionType };
+        }
+        // Usable if they have a full album; the card shows their top-rated one if possible
+        async function rymFindArtist(rec) {
+            const { artist, albums } = await rymItunesArtistAlbums(rec.name);
+            const cover = rymMatchTitle(albums, rec.best.title) || albums.find(rymIsFullAlbum);
+            return artist && cover && { artistId: artist.artistId, artistName: artist.artistName, artistLinkUrl: artist.artistLinkUrl, primaryGenreName: artist.primaryGenreName, artworkUrl100: cover.artworkUrl100 };
+        }
+
+        let rymMatchRun = null;   // importedAt of the import being matched
+        let rymMatchPaused = false;
+        const rymListSizes = (data) => {
+            const albums = data.albums;
+            return {
+                rated: albums.filter(a => a.rating > 0).sort(rymByRating),
+                reviewed: albums.filter(a => a.reviewed).sort(rymByRating),
+                artists: rymTopArtists(albums),
+            };
+        };
+
+        async function matchRym() {
+            let data;
+            try { data = JSON.parse(localStorage.getItem(RYM_STORAGE) || 'null'); } catch (_) { return; }
+            if (!data || !Array.isArray(data.albums) || !data.albums.length || (data.recs && data.recs.done)) return;
+            if (rymMatchRun === data.importedAt) return;
+            const run = rymMatchRun = data.importedAt;
+            localStorage.removeItem('rymLookups'); // left over from an earlier version
+
+            const lists = rymListSizes(data);
+            // Lookups already made (album/artist key -> hit or null) are kept, so resuming after a
+            // reload refills the lists from them without asking iTunes again
+            const old = data.recs || {};
+            const recs = { rated: [], reviewed: [], artists: [], done: false, cursor: { rated: 0, reviewed: 0, artists: 0 }, seen: old.seen || {}, seenArtists: old.seenArtists || {} };
+            const albumKey = (a) => rymNorm(a.artist) + '|' + rymNorm(a.title);
+            const wants = (list) => recs[list].length < RYM_TARGETS[list] && recs.cursor[list] < lists[list].length;
+            const stillCurrent = () => {
+                try { return rymMatchRun === run && JSON.parse(localStorage.getItem(RYM_STORAGE) || 'null')?.importedAt === run; } catch (_) { return false; }
+            };
+            const save = () => {
+                if (!stillCurrent()) return false;
+                data.recs = recs;
+                try { localStorage.setItem(RYM_STORAGE, JSON.stringify(data)); } catch (_) { }
+                renderRym();
+                return true;
+            };
+
+            // Fill the lists side by side, a few lookups at a time, in each list's own order
+            const next = () => {
+                const open = ['rated', 'reviewed', 'artists'].filter(wants);
+                if (!open.length) return null;
+                const list = open.sort((a, b) => recs[a].length / RYM_TARGETS[a] - recs[b].length / RYM_TARGETS[b])[0];
+                const index = recs.cursor[list]++;
+                return { list, index, rec: lists[list][index] };
+            };
+            const worker = async () => {
+                for (let job = next(); job; job = next()) {
+                    let hit;
+                    for (;;) {
+                        if (!stillCurrent()) return;
+                        try {
+                            if (job.list === 'artists') {
+                                const k = rymNorm(job.rec.name);
+                                hit = k in recs.seenArtists ? recs.seenArtists[k] : (recs.seenArtists[k] = (await rymFindArtist(job.rec)) || null);
+                            } else {
+                                const k = albumKey(job.rec);
+                                hit = k in recs.seen ? recs.seen[k] : (recs.seen[k] = (await rymFindAlbum(job.rec)) || null);
+                            }
+                            break;
+                        } catch (_) {
+                            // Usually rate limiting: wait, then try the same pick again
+                            rymMatchPaused = true; renderRym();
+                            await new Promise(r => setTimeout(r, 30000));
+                            rymMatchPaused = false;
+                        }
+                    }
+                    if (hit) {
+                        const r = job.rec;
+                        const entry = job.list === 'artists'
+                            ? { name: r.name, count: r.count, average: r.average, best: { title: r.best.title }, hit }
+                            : { artist: r.artist, title: r.title, year: r.year, rating: r.rating, reviewed: r.reviewed, hit };
+                        recs[job.list].push({ ...entry, i: job.index });
+                        recs[job.list].sort((a, b) => a.i - b.i);
+                    }
+                    if (!save()) return;
+                }
+            };
+            await Promise.all([worker(), worker(), worker()]);
+            if (!stillCurrent()) return;
+            recs.done = true;
+            delete recs.seen;
+            delete recs.seenArtists;
+            delete recs.cursor;
+            save();
+        }
+
+        function renderRymMatch(data) {
+            const box = document.getElementById('rymMatch');
+            if (!data) { box.classList.add('hidden'); return; }
+            box.classList.remove('hidden');
+            const recs = data.recs || { rated: [], reviewed: [], artists: [] };
+            const albums = new Set([...recs.rated, ...recs.reviewed].map(a => rymNorm(a.artist) + '|' + rymNorm(a.title))).size;
+            const ready = `${albums} album${albums !== 1 ? 's' : ''} and ${recs.artists.length} artist${recs.artists.length !== 1 ? 's' : ''}`;
+            const text = document.getElementById('rymMatchText');
+            const bar = document.getElementById('rymMatchBar');
+            if (recs.done) {
+                bar.parentElement.classList.add('hidden');
+                text.textContent = `${ready} ready to recommend in ranker and guesser.`;
+                return;
+            }
+            // Progress: picks checked out of the most that will be checked
+            const lists = rymListSizes(data);
+            let doneN = 0, total = 0;
+            for (const l of ['rated', 'reviewed', 'artists']) {
+                const t = Math.min(RYM_TARGETS[l], lists[l].length);
+                total += t;
+                doneN += Math.min(recs[l].length, t);
+            }
+            bar.parentElement.classList.remove('hidden');
+            bar.style.width = `${total ? Math.round(doneN / total * 100) : 100}%`;
+            text.textContent = rymMatchPaused
+                ? 'apple music asked us to slow down. carrying on in a moment…'
+                : `finding your albums on apple music… ${ready} so far. keep this page open.`;
+        }
+
         renderRym();
+        matchRym();
 
         function openBugReport() {
             document.getElementById('bugError').classList.add('hidden');
