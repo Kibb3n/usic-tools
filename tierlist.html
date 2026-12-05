@@ -111,13 +111,15 @@
         }
 
         .tier-slot {
-            transition: box-shadow 0.2s, background 0.2s;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-left: none;
+            transition: border-color 0.2s, background 0.2s;
             min-height: 80px;
             overflow: visible;
         }
 
         .tier-slot.drag-over {
-            box-shadow: inset 0 0 0 2px #60a5fa;
+            border-color: #60a5fa !important;
             background: rgba(96, 165, 250, 0.15);
         }
 
@@ -454,6 +456,12 @@
         /* Traditional tierlist: flush rows sharing borders */
         .tier-row {
             margin-bottom: 0 !important;
+        }
+        .tier-row:not(:last-child) .tier-label {
+            border-bottom: 1px solid rgba(0,0,0,0.2);
+        }
+        .tier-row:not(:last-child) .tier-slot {
+            border-bottom: 1px solid rgba(255,255,255,0.08);
         }
         .tier-row:first-child .tier-label { border-radius: 8px 0 0 0; }
         .tier-row:last-child .tier-label  { border-radius: 0 0 0 8px; }
@@ -2652,9 +2660,9 @@
                                             </div>
 
                                             {/* Tiers */}
-                                            <div className="rounded-xl overflow-hidden">
+                                            <div className="rounded-xl overflow-hidden" style={{ border: '1px solid rgba(255,255,255,0.12)' }}>
                                             {tierNames.map((tn, tierIdx) => (
-                                                <div key={tn} className="flex tier-row">
+                                                <div key={tn} className="flex tier-row" style={{ borderBottom: tierIdx < tierNames.length - 1 ? '1px solid rgba(255,255,255,0.08)' : 'none' }}>
                                                     <div className="tier-label w-14 md:w-16 flex items-center justify-center font-bold text-black shrink-0 overflow-hidden p-1" style={{ backgroundColor: tierColors[tn], fontSize: tn.length > 10 ? '8px' : tn.length > 6 ? '9px' : tn.length > 4 ? '11px' : tn.length > 2 ? '13px' : undefined, wordBreak: 'break-word', overflowWrap: 'break-word', textAlign: 'center', lineHeight: '1.1', minHeight: '56px', hyphens: 'auto' }}>{tn}</div>
                                                     <div
                                                         onDragOver={(e) => handleTierDragOver(e, tn)}
