@@ -471,10 +471,19 @@
             </svg>
         );
 
-        const Loader = ({ className }) => (
-            <svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+        // Loading spinner, the same on every page. A button that starts a load shows it in place of its icon.
+        const Loader2 = ({ className = '' }) => (
+            <svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeWidth={2} d="M21 12a9 9 0 1 1-6.219-8.56" />
             </svg>
+        );
+
+        // Shown where content is loading when no button is showing the spinner
+        const LoadingBlock = ({ label }) => (
+            <div role="status" className="flex items-center justify-center gap-3 py-8 text-white/60 text-sm">
+                <Loader2 className="w-5 h-5" />
+                {label}
+            </div>
         );
 
         const Undo = ({ className }) => (
@@ -622,6 +631,76 @@
         ];
         const TOP100_GRID_SIZE = 100;
 
+        // Grid width/height box. The box can be empty while typing, so clearing it and typing 8 gives 8. A value
+        // is used as soon as no more digits could follow it ("1" waits, since it might become 10, 11 or 12);
+        // anything else is settled on Enter or leaving the box.
+        function SizeInput({ value, onCommit }) {
+            const [text, setText] = React.useState(String(value));
+            React.useEffect(() => { setText(String(value)); }, [value]);
+            const settle = () => {
+                const n = parseInt(text, 10);
+                if (n >= 1) { onCommit(Math.min(12, n)); setText(String(Math.min(12, n))); }
+                else setText(String(value));
+            };
+            return (
+                <input
+                    type="number"
+                    min="1"
+                    max="12"
+                    value={text}
+                    onChange={(e) => {
+                        const t = e.target.value.replace(/\D/g, '').slice(0, 2);
+                        setText(t);
+                        const n = parseInt(t, 10);
+                        if ((n >= 2 && n <= 12) || (n === 1 && t.length === 2)) onCommit(n);
+                    }}
+                    onBlur={settle}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                />
+            );
+        }
+
+        // Checks a file from Export before it's loaded, so a broken or unrelated file can't load as a blank
+        // chart. Returns { chart } with the settings tidied up, or { error } saying what's wrong with it.
+        const CHART_LAYOUTS = ['standard', 'classic', 'classic2', 'aboutYou'];
+        const parseChartFile = (data) => {
+            const notAChart = "This file isn't a Topsters chart. Use a file made with Export on this page.";
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return { error: notAChart };
+            if (!Array.isArray(data.grid) && !Array.isArray(data.aboutYouGrid)) return { error: notAChart };
+            const str = (v, max = 300) => (typeof v === 'string' ? v.slice(0, max) : '');
+            const color = (v, d) => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v) ? v : d);
+            const size = (v, d) => (Number.isInteger(v) && v >= 1 && v <= 12 ? v : d);
+            const album = (a) => {
+                if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+                const image = typeof a.image === 'string' && /^(https?:\/\/|data:image\/|__ref:)/i.test(a.image) ? a.image : '';
+                const title = str(a.title);
+                if (!image && !title) return null;
+                // Simple values only (no nested objects), with the important ones checked
+                const clean = {};
+                for (const [k, v] of Object.entries(a)) if (['string', 'number', 'boolean'].includes(typeof v)) clean[k] = typeof v === 'string' ? v.slice(0, 2000000) : v;
+                return { ...clean, id: str(a.id, 200) || `imported-${Math.random().toString(36).slice(2)}`, title, artist: str(a.artist), image };
+            };
+            const grid = Array.isArray(data.grid) ? data.grid.slice(0, 144).map(album) : [];
+            const aboutYouGrid = Array.isArray(data.aboutYouGrid)
+                ? data.aboutYouGrid.slice(0, aboutYouLabels.length).map((c, i) => ({ album: album(c && c.album), label: str(c && c.label, 100) || aboutYouLabels[i] }))
+                : [];
+            if (!grid.some(Boolean) && !aboutYouGrid.some(c => c.album)) return { error: "This chart file doesn't have any albums in it." };
+            return {
+                chart: {
+                    layout: CHART_LAYOUTS.includes(data.layout) ? data.layout : 'standard',
+                    gridWidth: size(data.gridWidth, 5),
+                    gridHeight: size(data.gridHeight, 5),
+                    title: str(data.title, 200) || 'My Top Albums',
+                    titleColor: color(data.titleColor, '#ffffff'),
+                    bgColor: color(data.bgColor, '#000000'),
+                    showTitles: data.showTitles === true,
+                    showNumbers: data.showNumbers !== false,
+                    grid,
+                    aboutYouGrid
+                }
+            };
+        };
+
         function TopstersMode() {
             const [charts, setCharts] = useState({});
             const [currentChartId, setCurrentChartId] = useState(null);
@@ -642,6 +721,8 @@
             });
 
             const [searchResults, setSearchResults] = useState([]);
+            // Shown in the results area: "type something first", "nothing found"...
+            const [searchNotice, setSearchNotice] = useState('');
             const [loading, setLoading] = useState(false);
             const [grid, setGridState] = useState([]);
             const [aboutYouGrid, setAboutYouGridState] = useState([]);
@@ -1160,7 +1241,8 @@
                 layoutSnapshotsRef.current['aboutYou'] = restoredAboutYou;
             };
 
-            const createNewChart = () => {
+            // A blank chart, or (given one) a copy of an imported chart's settings
+            const createNewChart = (template) => {
                 const newId = Date.now().toString();
                 const newChart = {
                     id: newId,
@@ -1175,6 +1257,8 @@
                     grid: [],
                     aboutYouGrid: [],
                     showNumbers: true,
+                    ...(template && typeof template === 'object' && template.layout ? template : {}),
+                    id: newId,
                     lastModified: Date.now()
                 };
 
@@ -1521,8 +1605,14 @@
 
             const searchAlbums = useCallback(async () => {
                 const query = searchMode === 'album' ? advSearch.album : advSearch.artist;
-                if (!query.trim()) return;
+                if (!query.trim()) {
+                    setSearchResults([]);
+                    setArtistResults([]);
+                    setSearchNotice(searchMode === 'album' ? 'Type an album name first.' : 'Type an artist name first.');
+                    return;
+                }
 
+                setSearchNotice('');
                 setLoading(true);
                 setSearchResults([]);
                 setArtistResults([]);
@@ -1554,7 +1644,8 @@
                                 });
                             }
                             setArtistResults(artists);
-                        } catch (e) { console.error('Artist search failed:', e); }
+                            if (!artists.length) setSearchNotice(`No artists found for "${artistQuery}". Check the spelling or try a different name.`);
+                        } catch (e) { console.error('Artist search failed:', e); setSearchNotice("The search didn't work. Try again in a moment."); }
                         setLoading(false);
                         return;
                     } else {
@@ -1579,6 +1670,20 @@
                             ...((byAlbum.status === 'fulfilled' ? byAlbum.value.results : null) || []),
                             ...((byCombined.status === 'fulfilled' ? byCombined.value.results : null) || [])
                         ].filter(item => item.wrapperType === 'collection');
+                        // Apple's text search leaves some albums out (Frank Ocean's Blonde, for one), so with an
+                        // artist given, their whole catalogue is checked as well
+                        if (artistTerm) {
+                            try {
+                                const flat = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+                                const found = await jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(artistTerm)}&entity=musicArtist&limit=5`);
+                                const artist = (found.results || []).find(r => flat(r.artistName) === flat(artistTerm)) || (found.results || [])[0];
+                                if (artist) {
+                                    const catalog = await jsonpRequest(`https://itunes.apple.com/lookup?id=${artist.artistId}&entity=album&limit=200`);
+                                    const q = flat(albumTerm);
+                                    itunesItems.push(...(catalog.results || []).filter(r => r.wrapperType === 'collection' && flat(r.collectionName).includes(q)));
+                                }
+                            } catch (e) { }
+                        }
 
                         // Helper: normalize for dedup comparison
                         const normKey = (title, artist) =>
@@ -1706,8 +1811,10 @@
                     }
 
                     setSearchResults(results);
+                    if (!results.length) setSearchNotice(`No albums found for "${[advSearch.album.trim(), advSearch.artist.trim()].filter(Boolean).join(' by ')}". Check the spelling, or try fewer words.`);
                 } catch (error) {
                     console.error('Search error:', error);
+                    setSearchNotice("The search didn't work. Try again in a moment.");
                 } finally {
                     setLoading(false);
                 }
@@ -2169,7 +2276,7 @@
                 const hh = String(now.getHours()).padStart(2, '0');
                 const min = String(now.getMinutes()).padStart(2, '0');
                 const ss = String(now.getSeconds()).padStart(2, '0');
-                return `${dd}-${mm}-${yyyy} ${hh}.${min}.${ss}`;
+                return `${yyyy}-${mm}-${dd} ${hh}.${min}.${ss}`;
             };
 
             const exportAsImage = useCallback(() => {
@@ -2511,38 +2618,27 @@
 
                 const reader = new FileReader();
                 reader.onload = (e) => {
+                    let data;
                     try {
-                        const data = JSON.parse(e.target.result);
-                        if (!data.grid && !data.aboutYouGrid) {
-                            openAlert('This file doesn\'t contain valid chart data.', 'Invalid File');
-                            return;
-                        }
-                        // Build a full chart object and load it via loadChart so that all
-                        // live refs, layout snapshots, and isLoadingChartRef are handled correctly.
-                        const importedChart = {
-                            id: currentChartId,
-                            name: charts[currentChartId]?.name || 'Imported Chart',
-                            layout: data.layout || 'standard',
-                            gridWidth: data.gridWidth || 5,
-                            gridHeight: data.gridHeight || 5,
-                            title: data.title || 'My Top Albums',
-                            titleColor: data.titleColor || '#ffffff',
-                            bgColor: data.bgColor || '#000000',
-                            showTitles: data.showTitles || false,
-                            grid: data.grid || [],
-                            aboutYouGrid: data.aboutYouGrid || [],
-                            showNumbers: data.showNumbers !== undefined ? data.showNumbers : true,
-                            lastModified: Date.now()
-                        };
-                        loadChart(importedChart);
+                        data = JSON.parse(e.target.result);
                     } catch (err) {
-                        openAlert('Failed to import data. Please check the file format.', 'Import Failed');
+                        openAlert("This file isn't a Topsters chart. Use a file made with Export on this page.", "Can't Import This File");
+                        return;
                     }
+                    const result = parseChartFile(data);
+                    if (result.error) {
+                        openAlert(result.error, "Can't Import This File");
+                        return;
+                    }
+                    // Added as a new chart, so the chart that was open is never overwritten
+                    const name = (file.name || '').replace(/\.json$/i, '').trim().slice(0, 60) || 'Imported Chart';
+                    createNewChart({ ...result.chart, name });
+                    openAlert(`It's been added as a new chart called "${name}". Your other charts haven't changed.`, 'Chart Imported');
                 };
                 reader.readAsText(file);
                 // Reset so the same file can be imported again if needed
                 event.target.value = '';
-            }, [currentChartId, charts]);
+            }, [currentChartId, charts, createNewChart]);
 
             const clearGrid = useCallback(() => {
                 setShowConfirm(false);
@@ -2648,7 +2744,7 @@
                     {renameModalOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-4">Rename Album</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Rename Album</h3>
                                 <div className="space-y-3 mb-6">
                                     <div>
                                         <label className="block text-white text-sm font-medium mb-2">Album Title</label>
@@ -2698,7 +2794,7 @@
                     {renameAboutYouIndex !== null && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl w-full">
-                                <h3 className="text-xl font-bold text-white mb-4">Edit Slot</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Edit Slot</h3>
                                 <div className="space-y-3 mb-6">
                                     <div>
                                         <label className="block text-white text-sm font-medium mb-2">Label</label>
@@ -2760,7 +2856,7 @@
                     {showConfirm && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-3">Clear entire grid?</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">Clear entire grid?</h3>
                                 <p className="text-gray-400 mb-6">This will remove all albums from the grid.</p>
                                 <div className="flex gap-3">
                                     <button
@@ -2784,7 +2880,7 @@
                     {confirmModal && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={closeConfirmModal}>
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-                                <h3 className="text-xl font-bold text-white mb-3">{confirmModal.title}</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">{confirmModal.title}</h3>
                                 <p className="text-gray-400 mb-6">{confirmModal.message}</p>
                                 <div className="flex gap-3">
                                     <button onClick={closeConfirmModal} className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors">Cancel</button>
@@ -2798,7 +2894,7 @@
                     {alertModal && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={closeAlert}>
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-                                <h3 className="text-xl font-bold text-white mb-3">{alertModal.title}</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">{alertModal.title}</h3>
                                 <p className="text-gray-400 mb-6">{alertModal.message}</p>
                                 <button onClick={closeAlert} className="w-full px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors">OK</button>
                             </div>
@@ -2808,7 +2904,7 @@
                     {showImageModal && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-4">Add Custom Album</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Add Custom Album</h3>
                                 {pendingImage && (
                                     <img src={pendingImage} alt="Preview" className="w-32 h-32 rounded-lg mx-auto mb-4 object-cover" />
                                 )}
@@ -2942,7 +3038,7 @@
                                                                         )}
                                                                         <div className="text-white/35 text-xs mt-0.5">
                                                                             {chart.layout === 'standard' ? `${chart.gridWidth}×${chart.gridHeight}` : chart.layout === 'classic' ? 'Top 42' : chart.layout === 'classic2' ? 'Top 100' : 'About You'}
-                                                                            {' · '}{new Date(chart.lastModified).toLocaleDateString()}
+                                                                            {' · '}{new Date(chart.lastModified).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
                                                                         </div>
                                                                     </div>
 
@@ -3033,8 +3129,8 @@
                         <div className="p-4 md:p-6 max-w-7xl mx-auto">
                             <div className={`grid grid-cols-1 gap-4 md:gap-6 transition-all duration-300 items-start ${leftPanelCollapsed ? 'lg:grid-cols-[48px_1fr]' : 'lg:grid-cols-[320px_1fr]'}`}>
 
-                                {/* Left Panel with Tabs */}
-                                <div className="space-y-4 transition-all duration-300 min-w-0 lg:sticky lg:top-20">
+                                {/* Left Panel with Tabs (below the chart on phones, so the chart is what you see first) */}
+                                <div className="space-y-4 transition-all duration-300 min-w-0 lg:sticky lg:top-20 order-2 lg:order-none">
                                     {leftPanelCollapsed && (
                                         <button
                                             onClick={() => setLeftPanelCollapsed(false)}
@@ -3144,8 +3240,8 @@
                                                     >
                                                         {loading ? (
                                                             <span className="flex items-center justify-center gap-2">
-                                                                <Loader className="w-4 h-4 animate-spin" />
-                                                                Searching...
+                                                                <Loader2 className="w-4 h-4" />
+                                                                Searching…
                                                             </span>
                                                         ) : 'Search'}
                                                     </button>
@@ -3223,6 +3319,10 @@
                                                         </div>
                                                     )}
 
+                                                    {searchNotice && !loading && (
+                                                        <div className="text-white/60 text-sm text-center py-6 px-2">{searchNotice}</div>
+                                                    )}
+
                                                     {/* Artist browse: step 1 — artist list */}
                                                     {searchMode === 'artist' && !selectedArtist && artistResults.length > 0 && (
                                                         <div>
@@ -3258,11 +3358,8 @@
                                                                     <ChevronLeft className="w-3 h-3" /> Back
                                                                 </button>
                                                                 <span className="text-white text-xs font-semibold truncate flex-1">{selectedArtist.name}</span>
-                                                                {artistCatalogLoading && <Loader className="w-3 h-3 text-white/60" />}
                                                             </div>
-                                                            {artistCatalogLoading && artistCatalog.length === 0 && (
-                                                                <div className="text-white/40 text-sm text-center py-8">Loading discography…</div>
-                                                            )}
+                                                            {artistCatalogLoading && <LoadingBlock label="Loading albums…" />}
                                                             <div className="space-y-2">
                                                                 {artistCatalog.map((album) => (
                                                                     <div
@@ -3406,13 +3503,7 @@
                                                                         <label className="block text-white text-sm font-medium mb-2">Width</label>
                                                                         <div className="num-stepper">
                                                                             <button className="num-stepper-btn" onPointerDown={(e) => { e.preventDefault(); setGridWidth(Math.max(1, gridWidth - 1)); }}>−</button>
-                                                                            <input
-                                                                                type="number"
-                                                                                min="1"
-                                                                                max="12"
-                                                                                value={gridWidth}
-                                                                                onChange={(e) => setGridWidth(Math.min(12, Math.max(1, parseInt(e.target.value) || 1)))}
-                                                                            />
+                                                                            <SizeInput value={gridWidth} onCommit={setGridWidth} />
                                                                             <button className="num-stepper-btn" onPointerDown={(e) => { e.preventDefault(); setGridWidth(Math.min(12, gridWidth + 1)); }}>+</button>
                                                                         </div>
                                                                     </div>
@@ -3420,13 +3511,7 @@
                                                                         <label className="block text-white text-sm font-medium mb-2">Height</label>
                                                                         <div className="num-stepper">
                                                                             <button className="num-stepper-btn" onPointerDown={(e) => { e.preventDefault(); setGridHeight(Math.max(1, gridHeight - 1)); }}>−</button>
-                                                                            <input
-                                                                                type="number"
-                                                                                min="1"
-                                                                                max="12"
-                                                                                value={gridHeight}
-                                                                                onChange={(e) => setGridHeight(Math.min(12, Math.max(1, parseInt(e.target.value) || 1)))}
-                                                                            />
+                                                                            <SizeInput value={gridHeight} onCommit={setGridHeight} />
                                                                             <button className="num-stepper-btn" onPointerDown={(e) => { e.preventDefault(); setGridHeight(Math.min(12, gridHeight + 1)); }}>+</button>
                                                                         </div>
                                                                     </div>
@@ -3904,7 +3989,7 @@
             <div class="rounded-3xl p-6 shadow-2xl"
                 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
                 <div class="flex items-center justify-between mb-4">
-                    <h3 class="text-2xl font-bold text-white">Help</h3>
+                    <h3 class="text-2xl font-bold text-white uppercase tracking-wide">Help</h3>
                     <button
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
@@ -3955,7 +4040,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Click a result to put it in the next empty slot, or drag it to the slot you want.">Click a result to put it in the next empty slot, or drag it to the slot you want.</p>
+                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Drag a result onto the slot you want. On a phone, press and hold a result, then drag it.">Drag a result onto the slot you want. On a phone, press and hold a result, then drag it.</p>
                             </div>
                         </div>
                         <div data-help-section="dragging" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4015,7 +4100,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen."><strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen.</p><p data-help-text="<strong>Export and Import:</strong> save the chart to a file or load one back."><strong>Export and Import:</strong> save the chart to a file or load one back.</p>
+                                <p data-help-text="<strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen."><strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen.</p><p data-help-text="<strong>Export and Import:</strong> save the chart to a file or load one back. An imported file is added as a new chart, so the chart you have open is never replaced."><strong>Export and Import:</strong> save the chart to a file or load one back. An imported file is added as a new chart, so the chart you have open is never replaced.</p>
                             </div>
                         </div>
                         <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4039,6 +4124,7 @@
 <style>
 .help-section { transition: max-height 0.3s ease, opacity 0.3s ease; overflow: hidden; }
 .help-section-header { cursor: pointer; user-select: none; }
+.help-section-title { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.875rem; }
 .help-section-header:hover { opacity: 0.85; }
 .help-search-highlight { background: rgba(255,255,255,0.18); border-radius: 2px; }
 .help-section.hidden-section { display: none; }
@@ -4102,6 +4188,14 @@
 
   document.addEventListener('DOMContentLoaded', function() {
     initHelp('helpModal', 'helpSearch');
+  });
+  // Esc closes help
+  document.addEventListener('keydown', function(e) {
+    var modal = document.getElementById('helpModal');
+    if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+      modal.classList.add('hidden');
+      document.body.style.overflow = 'auto';
+    }
   });
   // Also init when modal is opened (in case DOMContentLoaded already fired)
   var _orig = window.openHelp;

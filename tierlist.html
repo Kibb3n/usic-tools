@@ -499,7 +499,7 @@
 <body>
     <div id="root"></div>
     <script type="text/babel">
-        const { useState, useEffect, useRef, useCallback } = React;
+        const { useState, useEffect, useRef, useCallback, useMemo } = React;
 
         // Last.fm API key (public, read-only). Also defined in topsters.html.
         const LASTFM_API_KEY = '33866e12a02528e0bb9211bd2f351c28';
@@ -513,7 +513,20 @@
         const Pencil = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>;
         const Upload = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>;
         const SaveIcon = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V5a2 2 0 00-2-2z M12 17a2 2 0 110-4 2 2 0 010 4z M15 7H9V5h6v2z" /></svg>;
-        const Loader2 = ({ className }) => <svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" /></svg>;
+        // Loading spinner, the same on every page. A button that starts a load shows it in place of its icon.
+        const Loader2 = ({ className = '' }) => (
+            <svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeWidth={2} d="M21 12a9 9 0 1 1-6.219-8.56" />
+            </svg>
+        );
+
+        // Shown where content is loading when no button is showing the spinner
+        const LoadingBlock = ({ label }) => (
+            <div role="status" className="flex items-center justify-center gap-3 py-8 text-white/60 text-sm">
+                <Loader2 className="w-5 h-5" />
+                {label}
+            </div>
+        );
         const Music = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3" /></svg>;
         const ChevronLeft = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>;
         const ChevronRight = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>;
@@ -601,6 +614,8 @@
             const [searchArtistFilter, setSearchArtistFilter] = useState('');
             const [searchYearFilter, setSearchYearFilter] = useState('');
             const [searchResults, setSearchResults] = useState([]);
+            // Shown under the search button: "type something first", "nothing found"...
+            const [searchNotice, setSearchNotice] = useState('');
             const [loading, setLoading] = useState(false);
             const [advancedSearchMode, setAdvancedSearchMode] = useState(false);
             const [artistSearchQuery, setArtistSearchQuery] = useState('');
@@ -1278,14 +1293,20 @@
             }, [tiers]);
 
             const searchAlbums = useCallback(async () => {
-                if (!searchQuery.trim()) return;
-                setLoading(true); setSearchResults([]);
+                if (!searchQuery.trim()) {
+                    setSearchResults([]);
+                    setSearchNotice('Type an album name first.');
+                    return;
+                }
+                setLoading(true); setSearchResults([]); setSearchNotice('');
+                const artistFilter = searchArtistFilter.trim();
                 // Build search term including optional artist/year
-                const term = [searchQuery.trim(), searchArtistFilter.trim()].filter(Boolean).join(' ');
+                const term = [searchQuery.trim(), artistFilter].filter(Boolean).join(' ');
                 try {
                     let lastfmCanonical = [];
                     try {
-                        const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(term)}&api_key=${LASTFM_API_KEY}&format=json&limit=30`);
+                        // Album titles only: Last.fm matches this against album names
+                        const lfRes = await fetch(`https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(searchQuery.trim())}&api_key=${LASTFM_API_KEY}&format=json&limit=30`);
                         const lfData = await lfRes.json();
                         if (lfData.results?.albummatches?.album) {
                             const albums = Array.isArray(lfData.results.albummatches.album) ? lfData.results.albummatches.album : [lfData.results.albummatches.album];
@@ -1306,14 +1327,26 @@
 
                     // iTunes search — include artist in term for better results
                     const itData = await jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=album&limit=200`);
-                    let itResults = [];
-                    if (itData.results) {
-                        itResults = itData.results.filter(i => i.wrapperType === 'collection').map(a => ({
-                            id: `itunes-${a.collectionId}`, title: a.collectionName, artist: a.artistName,
-                            image: a.artworkUrl100.replace('100x100', '600x600'), year: a.releaseDate ? new Date(a.releaseDate).getFullYear() : '',
-                            collectionId: a.collectionId, trackCount: a.trackCount || 0, primaryGenreName: a.primaryGenreName || '', source: 'iTunes'
-                        }));
+                    const itItems = (itData.results || []).filter(i => i.wrapperType === 'collection');
+                    // Apple's text search leaves some albums out (Frank Ocean's Blonde, for one), so with an
+                    // artist given, their whole catalogue is checked as well
+                    if (artistFilter) {
+                        try {
+                            const want = normalizeString(artistFilter);
+                            const found = await jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(artistFilter)}&entity=musicArtist&limit=5`);
+                            const artist = (found.results || []).find(r => normalizeString(r.artistName || '') === want) || (found.results || [])[0];
+                            if (artist) {
+                                const catalog = await jsonpRequest(`https://itunes.apple.com/lookup?id=${artist.artistId}&entity=album&limit=200`);
+                                const q = normalizeString(searchQuery);
+                                itItems.push(...(catalog.results || []).filter(r => r.wrapperType === 'collection' && normalizeString(r.collectionName || '').includes(q)));
+                            }
+                        } catch (e) { }
                     }
+                    let itResults = itItems.map(a => ({
+                        id: `itunes-${a.collectionId}`, title: a.collectionName, artist: a.artistName,
+                        image: a.artworkUrl100.replace('100x100', '600x600'), year: a.releaseDate ? new Date(a.releaseDate).getFullYear() : '',
+                        collectionId: a.collectionId, trackCount: a.trackCount || 0, primaryGenreName: a.primaryGenreName || '', source: 'iTunes'
+                    }));
 
                     // Filter by year if provided
                     const yearFilter = searchYearFilter.trim();
@@ -1331,18 +1364,24 @@
                     const all = [...merged, ...lfmOnly];
                     const seen = new Map(); const unique = [];
                     for (const a of all) { const k = `${normalizeString(a.title)}|||${normalizeString(a.artist)}`; if (!seen.has(k)) { seen.set(k, true); unique.push(a); } }
+                    // Best first: titles matching what was typed, by the artist asked for first, then the closest
+                    // title, then the most popular and newest. Other albums by that artist come after.
                     const qn = normalizeString(searchQuery);
-                    const sorted = unique.sort((a, b) => {
-                        const an = normalizeString(a.title), bn = normalizeString(b.title);
-                        if (an === qn && bn !== qn) return -1; if (an !== qn && bn === qn) return 1;
-                        if (an === qn && bn === qn) return b.popularityScore - a.popularityScore;
-                        if (an.startsWith(qn) && !bn.startsWith(qn)) return -1; if (!an.startsWith(qn) && bn.startsWith(qn)) return 1;
-                        if (an.includes(qn) && !bn.includes(qn)) return -1; if (!an.includes(qn) && bn.includes(qn)) return 1;
-                        if (a.popularityScore !== b.popularityScore) return b.popularityScore - a.popularityScore;
-                        return (b.year || 0) - (a.year || 0);
-                    });
+                    const an = normalizeString(artistFilter);
+                    const artistRank = (a) => {
+                        if (!an) return 0;
+                        const n = normalizeString(a.artist || '');
+                        return n === an ? 0 : (n.includes(an) || an.includes(n)) && n ? 1 : 2;
+                    };
+                    const titleRank = (a) => { const n = normalizeString(a.title || ''); return n === qn ? 0 : n.startsWith(qn) ? 1 : n.includes(qn) ? 2 : 3; };
+                    const sorted = unique.sort((a, b) => (titleRank(a) > 2) - (titleRank(b) > 2) || artistRank(a) - artistRank(b)
+                        || titleRank(a) - titleRank(b) || b.popularityScore - a.popularityScore || (b.year || 0) - (a.year || 0));
                     setSearchResults(sorted.slice(0, 40));
-                } catch (e) { console.error(e); }
+                    if (!sorted.length) setSearchNotice(`No albums found for "${term}". Check the spelling, or try fewer words.`);
+                } catch (e) {
+                    console.error(e);
+                    setSearchNotice('The search didn\'t work. Try again in a moment.');
+                }
                 setLoading(false);
             }, [searchQuery, searchArtistFilter, searchYearFilter]);
 
@@ -1592,8 +1631,20 @@
                 });
             }, [saveToHistory]);
 
+            // Says what happened, since Unranked is often out of view
+            const showToast = useCallback((text) => {
+                setUndoToast(text);
+                clearTimeout(window.__tierToastTimer);
+                window.__tierToastTimer = setTimeout(() => setUndoToast(null), 2500);
+            }, []);
+
             const addItemToUnranked = useCallback((item) => {
                 // Don't add duplicates
+                const already = Object.values(tiers).flat().some(i => i.id === item.id);
+                if (already) {
+                    showToast(`"${item.title}" is already in your tier list`);
+                    return;
+                }
                 setTiers(prev => {
                     const allIds = Object.values(prev).flat().map(i => i.id);
                     if (allIds.includes(item.id)) return prev;
@@ -1601,7 +1652,11 @@
                     saveToHistory(nt);
                     return nt;
                 });
-            }, [saveToHistory]);
+                showToast(`Added "${item.title}" to Unranked`);
+            }, [saveToHistory, tiers, showToast]);
+
+            // Items already on the board, so their + buttons can show a tick
+            const placedIds = useMemo(() => new Set(Object.values(tiers).flat().map(i => i.id)), [tiers]);
 
             const moveItemLeft = useCallback((tier, itemId) => {
                 setTiers(prev => {
@@ -1880,19 +1935,31 @@
                 const file = event.target.files[0]; if (!file) return;
                 const reader = new FileReader();
                 reader.onload = e => {
-                    try {
-                        const data = JSON.parse(e.target.result); if (!data.tiers) { openAlert('This file doesn\'t contain valid tier list data.', 'Invalid File'); return; }
+                    const notAList = "This file isn't a tier list. Use a file made with Export on this page.";
+                    let data;
+                    try { data = JSON.parse(e.target.result); } catch (err) { openAlert(notAList, "Can't Import This File"); return; }
+                    // Checked first, so a broken or unrelated file can't load as a blank (or crashed) tier list
+                    if (!data || typeof data !== 'object' || !data.tiers || typeof data.tiers !== 'object' || Array.isArray(data.tiers)) { openAlert(notAList, "Can't Import This File"); return; }
+                    const names = Array.isArray(data.tierNames) && data.tierNames.length && data.tierNames.every(n => typeof n === 'string' && n.trim()) ? data.tierNames.slice(0, 26) : DEFAULT_TIERS;
+                    const isItem = (i) => i && typeof i === 'object' && !Array.isArray(i) && (typeof i.id === 'string' || typeof i.id === 'number') && (typeof i.title === 'string' || typeof i.image === 'string');
+                    const rt = {};
+                    for (const n of [...names, 'unranked']) rt[n] = Array.isArray(data.tiers[n]) ? data.tiers[n].filter(isItem) : [];
+                    if (!Object.values(rt).some(list => list.length)) { openAlert("This tier list file doesn't have anything in it.", "Can't Import This File"); return; }
+                    const colors = data.tierColors && typeof data.tierColors === 'object' && !Array.isArray(data.tierColors) ? data.tierColors : null;
+                    const listTitle = typeof data.title === 'string' && data.title.trim() ? data.title.slice(0, 200) : 'My Music Tier List';
+                    const load = () => {
                         setSongsMode(false); setAlbumBackup(null);
-                        if (data.tierNames) setTierNames(data.tierNames);
-                        if (data.tierColors) setTierColors(data.tierColors);
-                        const rt = { ...data.tiers };
-                        (data.tierNames || DEFAULT_TIERS).forEach(n => { if (!rt[n]) rt[n] = []; });
-                        if (!rt.unranked) rt.unranked = [];
-                        setTiers(rt); setTitle(data.title || 'My Music Tier List'); setTempTitle(data.title || 'My Music Tier List'); saveToHistory(rt);
-                    } catch (err) { openAlert('Failed to import: ' + err.message, 'Import Failed'); }
+                        setTierNames(names);
+                        if (colors) setTierColors(colors);
+                        setTiers(rt); setTitle(listTitle); setTempTitle(listTitle); saveToHistory(rt);
+                    };
+                    // Ask before replacing a list that has something in it
+                    if (Object.values(tiers).some(list => (list || []).length)) {
+                        openConfirm('Replace This Tier List?', `Importing "${listTitle}" replaces everything on the tier list you have open.`, load);
+                    } else load();
                 };
                 reader.readAsText(file); event.target.value = '';
-            }, [saveToHistory]);
+            }, [saveToHistory, tiers, openConfirm, openAlert]);
 
             const clearAll = useCallback(() => {
                 setShowConfirm(false);
@@ -2043,7 +2110,9 @@
                     {undoToast && (
                         <div className="fixed bottom-4 right-4 z-50 undo-toast">
                             <div className="bg-gray-900 border border-white/20 rounded-lg px-4 py-2 shadow-2xl flex items-center gap-2">
-                                <RotateCcw className="w-4 h-4 text-green-400" />
+                                {undoToast === 'Undone' || undoToast === 'Redone'
+                                    ? <RotateCcw className="w-4 h-4 text-green-400" />
+                                    : <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>}
                                 <span className="text-white text-sm">{undoToast}</span>
                             </div>
                         </div>
@@ -2053,7 +2122,7 @@
                     {modeWarningOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-4">Switch Mode</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Switch Mode</h3>
                                 <p className="text-white mb-6">{songsMode ? "Switching back to Album mode will move all items to unranked." : "Switching to Songs mode will convert albums to tracks and move them to unranked."}</p>
                                 <div className="flex gap-3">
                                     <button onClick={() => setModeWarningOpen(false)} className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg">Cancel</button>
@@ -2067,7 +2136,7 @@
                     {createTileModalOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-4">Create Custom Tile</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Create Custom Tile</h3>
                                 <div className="space-y-4 mb-6">
                                     <div>
                                         <label className="block text-white text-sm font-medium mb-2">Title</label>
@@ -2093,7 +2162,7 @@
                     {showConfirm && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-3">Clear all items?</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">Clear all items?</h3>
                                 <p className="text-gray-400 mb-6">This will remove all items from every tier.</p>
                                 <div className="flex gap-3">
                                     <button
@@ -2117,7 +2186,7 @@
                     {confirmModal && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-3">{confirmModal.title}</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">{confirmModal.title}</h3>
                                 <p className="text-gray-400 mb-6">{confirmModal.message}</p>
                                 <div className="flex gap-3">
                                     <button
@@ -2137,7 +2206,7 @@
                     {alertModal && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={closeAlert}>
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-                                <h3 className="text-xl font-bold text-white mb-3">{alertModal.title}</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">{alertModal.title}</h3>
                                 <p className="text-gray-400 mb-6">{alertModal.message}</p>
                                 <button onClick={closeAlert} className="w-full px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors">OK</button>
                             </div>
@@ -2148,7 +2217,7 @@
                     {renameModalOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-4">Rename {songsMode ? 'Song' : 'Album'}</h3>
+                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Rename {songsMode ? 'Song' : 'Album'}</h3>
                                 <div className="mb-6">
                                     <label className="block text-white text-sm font-medium mb-2">Title</label>
                                     <input type="text" value={renameTitle} onChange={e => setRenameTitle(e.target.value)} onKeyPress={e => e.key === 'Enter' && confirmRename()} className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" autoFocus />
@@ -2224,7 +2293,7 @@
                                                                 ) : (
                                                                     <div className="text-white text-sm font-medium truncate">{chart.name}</div>
                                                                 )}
-                                                                <div className="text-white/35 text-xs mt-0.5">{new Date(chart.lastModified).toLocaleDateString()}</div>
+                                                                <div className="text-white/35 text-xs mt-0.5">{new Date(chart.lastModified).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</div>
                                                             </div>
                                                             <div className="flex items-center gap-0.5 flex-none">
                                                                 <button onClick={e => { e.stopPropagation(); setRenamingChartId(isRenaming ? null : id); }} className={`p-1 rounded transition-colors ${isRenaming ? 'text-white bg-white/20' : 'text-white/30 hover:text-white opacity-0 group-hover:opacity-100'}`} title="Rename">
@@ -2284,8 +2353,8 @@
                         <div className="px-4 md:px-6 pb-0">
                             <div className="grid gap-4 md:gap-5 transition-none" style={{ gridTemplateColumns: isNarrow ? 'minmax(0, 1fr)' : (showFullSidebar || showUnrankedLeft) ? `${sidebarWidth}px minmax(0, 1fr)` : '48px minmax(0, 1fr)' }}>
 
-                                {/* ── LEFT SIDEBAR ── */}
-                                <div className="sidebar-wrapper">
+                                {/* ── LEFT SIDEBAR ── (below the tier list on phones, so the tier list is what you see first) */}
+                                <div className="sidebar-wrapper" style={isNarrow ? { order: 2 } : undefined}>
                                     <div className="sidebar-panel space-y-3">
                                         {/* Resize handle — only shown when sidebar is expanded */}
                                         {(showFullSidebar || showUnrankedLeft) && (
@@ -2373,8 +2442,9 @@
                                                                     <input type="text" value={searchYearFilter} onChange={e => setSearchYearFilter(e.target.value)} onKeyPress={e => e.key === 'Enter' && searchAlbums()} placeholder="Year" className="flex-1 min-w-0 px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50 text-sm" maxLength={4} />
                                                                 </div>
                                                                 <button onClick={searchAlbums} disabled={loading} className="w-full px-4 py-2 bg-white text-black font-bold rounded-lg hover:bg-gray-100 disabled:opacity-50 transition-colors">
-                                                                    {loading ? <span className="flex items-center justify-center gap-2"><Loader2 className="w-4 h-4" />Searching...</span> : 'Search'}
+                                                                    {loading ? <span className="flex items-center justify-center gap-2"><Loader2 className="w-4 h-4" />Searching…</span> : 'Search'}
                                                                 </button>
+                                                                {searchNotice && !loading && <p className="text-white/60 text-sm">{searchNotice}</p>}
                                                             </>
                                                         )}
 
@@ -2383,7 +2453,7 @@
                                                             <>
                                                                 <input type="text" value={artistSearchQuery} onChange={e => setArtistSearchQuery(e.target.value)} onKeyPress={e => e.key === 'Enter' && searchArtistForAlbums()} placeholder="Artist name..." className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
                                                                 <button onClick={searchArtistForAlbums} disabled={loadingArtist} className="w-full px-4 py-2 bg-white text-black font-bold rounded-lg hover:bg-gray-100 disabled:opacity-50 transition-colors">
-                                                                    {loadingArtist ? <span className="flex items-center justify-center gap-2"><Loader2 className="w-4 h-4" />Searching...</span> : 'Search'}
+                                                                    {loadingArtist ? <span className="flex items-center justify-center gap-2"><Loader2 className="w-4 h-4" />Searching…</span> : 'Search'}
                                                                 </button>
                                                             </>
                                                         )}
@@ -2420,7 +2490,7 @@
                                                                     <button onClick={() => addItemToUnranked(album)}
                                                                         className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-all bg-white/10 hover:bg-white text-white/50 hover:text-black"
                                                                         title="Add to unranked">
-                                                                        <Plus className="w-4 h-4" />
+                                                                        {placedIds.has(album.id) ? <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg> : <Plus className="w-4 h-4" />}
                                                                     </button>
                                                                 </div>
                                                             )
@@ -2461,7 +2531,7 @@
                                                                             <button onClick={() => addItemToUnranked(album)}
                                                                                 className="absolute top-1.5 right-1.5 w-7 h-7 rounded-lg flex items-center justify-center transition-all opacity-0 group-hover:opacity-100 bg-black/60 hover:bg-white text-white hover:text-black"
                                                                                 title="Add to unranked">
-                                                                                <Plus className="w-3.5 h-3.5" />
+                                                                                {placedIds.has(album.id) ? <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg> : <Plus className="w-3.5 h-3.5" />}
                                                                             </button>
                                                                         </div>
                                                                     )
@@ -2483,7 +2553,7 @@
                                                                     </div>
                                                                 </div>
                                                                 {loadingSongs ? (
-                                                                    <div className="flex items-center justify-center py-8"><Loader2 className="w-6 h-6 text-white" /></div>
+                                                                    <LoadingBlock label="Loading songs…" />
                                                                 ) : albumSongs.length === 0 ? (
                                                                     <p className="text-white/40 text-sm text-center py-6">No tracks found</p>
                                                                 ) : albumSongs.map(song => (
@@ -2501,7 +2571,7 @@
                                                                             <button onClick={() => addItemToUnranked(song)}
                                                                                 className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-all bg-white/10 hover:bg-white text-white/50 hover:text-black"
                                                                                 title="Add to unranked">
-                                                                                <Plus className="w-4 h-4" />
+                                                                                {placedIds.has(song.id) ? <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg> : <Plus className="w-4 h-4" />}
                                                                             </button>
                                                                         )}
                                                                     </div>
@@ -2509,7 +2579,7 @@
                                                             </>
                                                         )}
 
-                                                        {loadingArtist && <div className="flex items-center justify-center py-8"><Loader2 className="w-6 h-6 text-white" /></div>}
+                                                        {loadingArtist && selectedArtist && <LoadingBlock label="Loading albums…" />}
                                                     </div>
                                                 </div>
                                             )}
@@ -2681,7 +2751,7 @@
                                             {/* Unranked below tiers — only when not shown in sidebar */}
                                             {!showUnrankedLeft && (
                                                 <div className="mt-4">
-                                                    <h3 className="text-white text-base font-semibold mb-2">Unranked</h3>
+                                                    <h3 className="text-white text-sm font-semibold uppercase tracking-wider mb-2">Unranked</h3>
                                                     {renderUnrankedSection()}
                                                 </div>
                                             )}
@@ -2718,7 +2788,7 @@
             <div class="rounded-3xl p-6 shadow-2xl"
                 style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);backdrop-filter:blur(40px);">
                 <div class="flex items-center justify-between mb-4">
-                    <h3 class="text-2xl font-bold text-white">Help</h3>
+                    <h3 class="text-2xl font-bold text-white uppercase tracking-wide">Help</h3>
                     <button
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
@@ -2841,6 +2911,7 @@
 <style>
 .help-section { transition: max-height 0.3s ease, opacity 0.3s ease; overflow: hidden; }
 .help-section-header { cursor: pointer; user-select: none; }
+.help-section-title { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.875rem; }
 .help-section-header:hover { opacity: 0.85; }
 .help-search-highlight { background: rgba(255,255,255,0.18); border-radius: 2px; }
 .help-section.hidden-section { display: none; }

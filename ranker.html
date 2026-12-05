@@ -293,10 +293,19 @@ const ChevronRight = ({ className }) => (
 </svg>
 );
 
-const Loader2 = ({ className }) => (
-<svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+// Loading spinner, the same on every page. A button that starts a load shows it in place of its icon.
+const Loader2 = ({ className = '' }) => (
+<svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+<path strokeLinecap="round" strokeWidth={2} d="M21 12a9 9 0 1 1-6.219-8.56" />
 </svg>
+);
+
+// Shown where content is loading when no button is showing the spinner
+const LoadingBlock = ({ label }) => (
+<div role="status" className="flex items-center justify-center gap-3 py-8 text-white/60 text-sm">
+<Loader2 className="w-5 h-5" />
+{label}
+</div>
 );
 
 const Album = ({ className }) => (
@@ -529,6 +538,69 @@ document.body.appendChild(script);
         };
         // ── end RYM import ───────────────────────────────────────────────────────────
 
+// ── Catalogue cleanup ── shared by ranker.html and guesser.html; keep the copies identical ──
+// Apple calls every release an "Album", singles included, so what counts as a real album is worked out
+// from the title and track count. Editions of one album (deluxe, expanded, clean and explicit copies...)
+// count as one album, and versions of one song ("Airbag (Remastered)", live takes...) as one song.
+const MIN_ALBUM_TRACKS = 6;
+const catNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’‘`]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy)\b/i;
+const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|mix|remix|instrumental|a ?cappella|acapella|demo|acoustic|explicit|clean|feat|ft|featuring|session|take)\b/i;
+const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album)\b/i;
+// Drops "(Deluxe Edition)", "[Remastered 2011]", " - Live" and the like when they only describe the version
+const stripVersionTags = (title, words) => (title || '')
+    .replace(/\s*[(\[]([^)\]]*)[)\]]/g, (m, inner) => (words.test(inner) || /^with\s/i.test(inner) ? '' : m))
+    .replace(/\s+-\s+([^-]+)$/, (m, inner) => (words.test(inner) ? '' : m))
+    .trim();
+const albumCore = (name) => stripVersionTags((name || '').replace(/ - (single|ep)$/i, ''), EDITION_WORDS)
+    .replace(/\s+(deluxe( edition| version)?|expanded edition|special edition|platinum edition|anniversary edition|remastered)$/i, '');
+// 'album', 'ep', 'single' or 'other' (remix packs, karaoke, instrumental versions...)
+const releaseKind = (r) => {
+    const name = r.collectionName || '';
+    if (/ - single$/i.test(name)) return 'single';
+    if (/ - ep$/i.test(name)) return 'ep';
+    if ((r.trackCount || 0) < MIN_ALBUM_TRACKS) return (r.trackCount || 0) <= 3 ? 'single' : 'ep';
+    if (NOT_AN_ALBUM.test(name)) return 'other';
+    return 'album';
+};
+const releaseLabel = (r) => {
+    const year = r.releaseDate ? new Date(r.releaseDate).getFullYear() : '';
+    const kind = { single: 'Single', ep: 'EP', other: 'Other release' }[releaseKind(r)];
+    const tracks = r.trackCount ? `${r.trackCount} track${r.trackCount !== 1 ? 's' : ''}` : '';
+    return [kind, year, tracks].filter(Boolean).join(' · ');
+};
+// Which of two editions to keep: the plain title over "(Deluxe)" etc., explicit over clean, more tracks, then older
+const betterEdition = (a, b) => {
+    const plain = (r) => (albumCore(r.collectionName) === (r.collectionName || '').trim() ? 0 : 1);
+    const cleaned = (r) => (r.collectionExplicitness === 'cleaned' ? 1 : 0);
+    return plain(a) - plain(b) || cleaned(a) - cleaned(b) || (b.trackCount || 0) - (a.trackCount || 0)
+        || new Date(a.releaseDate || 0) - new Date(b.releaseDate || 0);
+};
+// Real albums only, one per edition, in their original order
+const cleanAlbums = (albums) => {
+    const best = new Map();
+    for (const r of albums) {
+        if (releaseKind(r) !== 'album') continue;
+        const k = catNorm(r.artistName) + '|' + catNorm(albumCore(r.collectionName));
+        if (!best.has(k) || betterEdition(r, best.get(k)) < 0) best.set(k, r);
+    }
+    const keep = new Set(best.values());
+    return albums.filter(r => keep.has(r));
+};
+// Real albums first, then EPs, singles and the rest; newest first within each
+const sortReleases = (albums) => {
+    const order = { album: 0, ep: 1, single: 2, other: 3 };
+    return [...albums].sort((a, b) => order[releaseKind(a)] - order[releaseKind(b)] || new Date(b.releaseDate || 0) - new Date(a.releaseDate || 0));
+};
+// The same song whatever the version: "Airbag (Remastered)", "Airbag" and "Airbag - Live" share a key
+const songKey = (name) => catNorm(stripVersionTags(name, VERSION_WORDS)) || catNorm(name);
+// Which of two versions of a song to keep: the plain title, then the original (earliest) release
+const betterVersion = (a, b) => {
+    const plain = (name) => (stripVersionTags(name, VERSION_WORDS) === (name || '').trim() ? 0 : 1);
+    return plain(a.name) - plain(b.name) || new Date(a.releaseDate || 0) - new Date(b.releaseDate || 0);
+};
+// ── end catalogue cleanup ────────────────────────────────────────────────────
+
 const extractDominantColor = async (imageUrl) => {
 return new Promise((resolve) => {
 const img = new Image();
@@ -563,18 +635,24 @@ img.src = imageUrl;
 });
 };
 
+// One entry per song: other versions of it ("Airbag (Remastered)", live takes...) are merged into the
+// plain, original one
 const processTracksToUniqueSongs = async (tracks) => {
-const seenSongs = new Map();
-
+const byKey = new Map();
 for (const track of tracks) {
-const songKey = track.trackName.toLowerCase().trim();
-if (!seenSongs.has(songKey)) {
-const color = await extractDominantColor(track.artworkUrl100);
-seenSongs.set(songKey, {
+const key = songKey(track.trackName);
+const candidate = { name: track.trackName, releaseDate: track.releaseDate, track };
+if (!byKey.has(key) || betterVersion(candidate, byKey.get(key)) < 0) byKey.set(key, candidate);
+}
+const chosen = Array.from(byKey.values()).map(c => c.track);
+// One colour per cover, all fetched at once
+const colors = new Map();
+await Promise.all([...new Set(chosen.map(t => t.artworkUrl100))].map(async (url) => colors.set(url, await extractDominantColor(url))));
+return chosen.map(track => ({
 name: track.trackName,
 artwork: track.artworkUrl100,
 albumName: track.collectionName,
-color: color,
+color: colors.get(track.artworkUrl100),
 previewUrl: track.previewUrl,
 // Kept so the song can be traced back to its album (the Tier List needs
 // this to switch between song and album mode).
@@ -583,10 +661,22 @@ trackNumber: track.trackNumber || null,
 collectionId: track.source === 'bandcamp' ? null : (track.collectionId || null),
 source: track.source || null,
 bandcampUrl: track.bandcampUrl || null
-});
+}));
+};
+
+// The songs on several Apple Music albums, 10 albums per request. Returns a Map of album id -> tracks.
+const fetchAppleAlbumTracks = async (ids) => {
+const out = new Map(ids.map(id => [id, []]));
+const lookup = async (batch) => {
+const data = await jsonpRequest(`https://itunes.apple.com/lookup?id=${batch.join(',')}&entity=song&limit=200`);
+for (const t of data.results || []) {
+if (t.wrapperType === 'track' && t.kind === 'song' && out.has(t.collectionId)) out.get(t.collectionId).push(t);
 }
-}
-return Array.from(seenSongs.values());
+};
+for (let i = 0; i < ids.length; i += 10) await lookup(ids.slice(i, i + 10));
+// Apple occasionally leaves an album out of a batch: ask for those on their own
+for (const id of ids) if (!out.get(id).length && ids.length > 1) await lookup([id]);
+return out;
 };
 
 const shuffleArray = (array) => {
@@ -597,6 +687,208 @@ const j = Math.floor(Math.random() * (i + 1));
 }
 return arr;
 };
+
+// ── Sort engine ──────────────────────────────────────────────────────────────
+// Binary insertion: songs join the ranking one at a time, and each finds its place by being compared with the
+// song in the middle of the range it could still go in. That takes about n·log2(n) picks in all (about 1,700
+// for 260 songs), and the number still needed is known exactly as an upper limit, so progress is honest.
+// An answer from an earlier pick is reused instead of asking again. Skip compares with a neighbouring song
+// instead; if every song it could go next to has been skipped, the two count as a tie.
+//
+// State: placed (ranked so far, best first), pending (still to place), current (being placed), lo/hi (the
+// positions in placed it could still take), probe (the position of the song it's up against), flip (which
+// side each is shown on). Songs marked best or worst sit in pinnedTop / pinnedBottom, outside placed.
+const SORT_ALGO = 'insertion';
+const sortCost = (slots) => (slots > 1 ? Math.ceil(Math.log2(slots)) : 0);
+
+const blankSorting = () => ({
+algo: SORT_ALGO, songCount: 0, sortedIndices: [], placed: [], pending: [], current: null, lo: 0, hi: 0, probe: null, flip: false,
+comparisons: 0, autoSkipped: 0, preferences: {}, history: [], skippedPairs: new Set(), winCounts: {}, lossCounts: {},
+notificationShownFor: new Set(), pinnedTop: new Set(), pinnedBottom: new Set(), maxProgress: 0, done: false
+});
+
+// The order so far, best first (songs not placed yet aren't in it)
+const rankedSoFar = (s) => [...s.pinnedTop, ...s.placed, ...s.pinnedBottom];
+
+// The two songs to pick between, as song indices in display order (null when there's no question)
+const sortPair = (s) => {
+if (s.current == null || s.probe == null) return null;
+const pair = [s.current, s.placed[s.probe]];
+return s.flip ? [pair[1], pair[0]] : pair;
+};
+
+// The most picks still needed
+const sortPicksLeft = (s) => {
+let left = s.current != null ? sortCost(s.hi - s.lo + 1) : 0;
+let size = s.placed.length + (s.current != null ? 1 : 0);
+for (let k = 0; k < s.pending.length; k++) { left += sortCost(size + 1); size++; }
+return left;
+};
+
+// Everything in a consistent order for the views and exports: the ranking so far, then songs still to place,
+// then anything left out (excluded songs are filtered out by the views)
+const withSortedIndices = (s) => {
+const order = [...rankedSoFar(s), ...(s.current != null ? [s.current] : []), ...s.pending];
+const seen = new Set(order);
+for (let i = 0; i < (s.songCount || 0); i++) if (!seen.has(i)) order.push(i);
+const total = s.comparisons + sortPicksLeft(s);
+const progress = s.done ? 100 : total > 0 ? (s.comparisons / total) * 100 : 0;
+// The bar never moves backwards, not even on Undo
+return { ...s, sortedIndices: order, maxProgress: Math.max(s.maxProgress || 0, progress) };
+};
+
+// Moves on to the next question, settling whatever earlier picks already answer
+const advanceSort = (prev) => {
+const s = { ...prev, placed: [...prev.placed], pending: [...prev.pending], done: false };
+const pref = s.preferences;
+for (;;) {
+if (s.current == null) {
+if (!s.pending.length) { s.probe = null; s.done = true; break; }
+s.current = s.pending.shift();
+s.lo = 0;
+s.hi = s.placed.length;
+}
+if (s.lo >= s.hi) {
+s.placed.splice(s.lo, 0, s.current);
+s.current = null;
+continue;
+}
+const mid = (s.lo + s.hi) >> 1;
+let settled = false;
+let asked = false;
+// The middle song, then its neighbours outwards, skipping pairs the user skipped
+for (let d = 0; d < 2 * (s.hi - s.lo) + 1 && !settled && !asked; d++) {
+const c = d === 0 ? mid : d % 2 ? mid + (d + 1) / 2 : mid - d / 2;
+if (c < s.lo || c >= s.hi) continue;
+const other = s.placed[c];
+const known = pref[s.current] ? pref[s.current][other] : undefined;
+if (known === 'win') { s.hi = c; s.autoSkipped++; settled = true; }
+else if (known === 'loss') { s.lo = c + 1; s.autoSkipped++; settled = true; }
+else if (!s.skippedPairs.has(`${s.current}-${other}`)) { s.probe = c; asked = true; }
+}
+if (settled) continue;
+if (asked) { s.flip = Math.random() < 0.5; break; }
+// Skipped against every song it could go next to: a tie, so it goes just below the middle one
+s.lo = s.hi = mid + 1;
+}
+return withSortedIndices(s);
+};
+
+const startSort = (songCount) => advanceSort({ ...blankSorting(), songCount, pending: shuffleArray([...Array(songCount).keys()]) });
+
+const answerSort = (s, winner) => {
+const a = s.current;
+const b = s.placed[s.probe];
+const loser = winner === a ? b : a;
+const undo = {
+placed: s.placed, pending: s.pending, current: s.current, lo: s.lo, hi: s.hi, probe: s.probe, flip: s.flip,
+comparisons: s.comparisons, autoSkipped: s.autoSkipped, skippedPairs: [...s.skippedPairs],
+pair: [a, b], prevAB: s.preferences[a] ? s.preferences[a][b] : undefined, prevBA: s.preferences[b] ? s.preferences[b][a] : undefined,
+winner, loser
+};
+const skippedPairs = new Set(s.skippedPairs);
+skippedPairs.delete(`${a}-${b}`);
+skippedPairs.delete(`${b}-${a}`);
+return advanceSort({
+...s,
+preferences: { ...s.preferences, [winner]: { ...(s.preferences[winner] || {}), [loser]: 'win' }, [loser]: { ...(s.preferences[loser] || {}), [winner]: 'loss' } },
+skippedPairs,
+winCounts: { ...s.winCounts, [winner]: (s.winCounts[winner] || 0) + 1 },
+lossCounts: { ...s.lossCounts, [loser]: (s.lossCounts[loser] || 0) + 1 },
+comparisons: s.comparisons + 1,
+history: [...s.history, undo],
+hi: winner === a ? s.probe : s.hi,
+lo: winner === a ? s.lo : s.probe + 1
+});
+};
+
+const skipSort = (s) => {
+const pair = sortPair(s);
+if (!pair) return s;
+const skippedPairs = new Set(s.skippedPairs);
+skippedPairs.add(`${pair[0]}-${pair[1]}`);
+skippedPairs.add(`${pair[1]}-${pair[0]}`);
+return advanceSort({ ...s, skippedPairs });
+};
+
+// Takes a song out of the sort (excluded, or marked best or worst), keeping the current song's range right
+const withoutSong = (s, idx) => {
+const next = { ...s, placed: s.placed.filter(i => i !== idx), pending: s.pending.filter(i => i !== idx) };
+if (next.current === idx) {
+next.current = null;
+} else if (next.current != null) {
+const r = s.placed.indexOf(idx);
+if (r !== -1 && r < s.lo) { next.lo = s.lo - 1; next.hi = s.hi - 1; }
+else if (r !== -1 && r < s.hi) { next.hi = s.hi - 1; }
+}
+return next;
+};
+
+const excludeFromSort = (s, idx) => advanceSort(withoutSong(s, idx));
+
+const pinInSort = (s, idx, where) => {
+const next = withoutSong(s, idx);
+const pinnedTop = new Set(s.pinnedTop);
+const pinnedBottom = new Set(s.pinnedBottom);
+pinnedTop.delete(idx);
+pinnedBottom.delete(idx);
+(where === 'top' ? pinnedTop : pinnedBottom).add(idx);
+return advanceSort({ ...next, pinnedTop, pinnedBottom });
+};
+
+// Takes back the last pick. Songs marked best/worst or excluded since then stay that way.
+const undoSort = (s, excluded) => {
+if (!s.history.length) return s;
+const u = s.history[s.history.length - 1];
+const [a, b] = u.pair;
+const preferences = { ...s.preferences, [a]: { ...(s.preferences[a] || {}) }, [b]: { ...(s.preferences[b] || {}) } };
+if (u.prevAB === undefined) delete preferences[a][b]; else preferences[a][b] = u.prevAB;
+if (u.prevBA === undefined) delete preferences[b][a]; else preferences[b][a] = u.prevBA;
+let next = {
+...s, placed: u.placed, pending: u.pending, current: u.current, lo: u.lo, hi: u.hi, probe: u.probe, flip: u.flip,
+comparisons: u.comparisons, autoSkipped: u.autoSkipped, skippedPairs: new Set(u.skippedPairs), preferences, done: false,
+winCounts: { ...s.winCounts, [u.winner]: Math.max(0, (s.winCounts[u.winner] || 0) - 1) },
+lossCounts: { ...s.lossCounts, [u.loser]: Math.max(0, (s.lossCounts[u.loser] || 0) - 1) },
+history: s.history.slice(0, -1)
+};
+const gone = [...s.pinnedTop, ...s.pinnedBottom, ...excluded].filter(i => i === next.current || next.placed.includes(i) || next.pending.includes(i));
+if (!gone.length) return withSortedIndices(next);
+for (const idx of gone) next = withoutSong(next, idx);
+return advanceSort(next);
+};
+
+// A sort from a save: picks up a saved sort where it was, or turns one from the old pairwise sorter into a new
+// one that reuses its answers. Returns the sort ready for its next question.
+const restoreSort = (saved, songCount, excluded) => {
+const sets = {
+history: [],
+skippedPairs: new Set(saved.skippedPairs || []),
+notificationShownFor: new Set(saved.notificationShownFor || []),
+pinnedTop: new Set(saved.pinnedTop || []),
+pinnedBottom: new Set(saved.pinnedBottom || [])
+};
+if (saved.algo === SORT_ALGO) return advanceSort({ ...blankSorting(), ...saved, ...sets, songCount });
+const order = Array.isArray(saved.sortedIndices) && saved.sortedIndices.length ? saved.sortedIndices : [...Array(songCount).keys()];
+return advanceSort({
+...blankSorting(), ...sets, songCount,
+preferences: saved.preferences || {},
+winCounts: saved.winCounts || {},
+lossCounts: saved.lossCounts || {},
+comparisons: saved.comparisons || 0,
+pending: order.filter(i => i < songCount && !excluded.has(i) && !sets.pinnedTop.has(i) && !sets.pinnedBottom.has(i))
+});
+};
+
+// A saved sort as plain JSON (sets as arrays, no undo history)
+const serializeSort = (s) => ({
+...s,
+history: [],
+skippedPairs: Array.from(s.skippedPairs),
+notificationShownFor: Array.from(s.notificationShownFor),
+pinnedTop: Array.from(s.pinnedTop),
+pinnedBottom: Array.from(s.pinnedBottom)
+});
+// ── end sort engine ──────────────────────────────────────────────────────────
 
 // Background component
 function AnimatedBackground({ colors }) {
@@ -709,7 +1001,7 @@ onClose();
 return (
 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
 <div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-md w-full border border-white/20 shadow-2xl">
-<h3 className="text-2xl font-bold text-white mb-4">{title}</h3>
+<h3 className="text-2xl font-bold text-white uppercase tracking-wide mb-4">{title}</h3>
 {message && <p className="text-gray-300 mb-6">{message}</p>}
 {fields ? (
 <form onSubmit={handleSubmit} className="space-y-4">
@@ -877,7 +1169,7 @@ return (
 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
 <div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-lg w-full border border-white/20 shadow-2xl">
 <div className="flex items-center justify-between mb-4">
-<h3 className="text-2xl font-bold text-white">Send to Tier List</h3>
+<h3 className="text-2xl font-bold text-white uppercase tracking-wide">Send to Tier List</h3>
 <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-lg">
 <X className="w-6 h-6 text-white" />
 </button>
@@ -984,23 +1276,7 @@ loadingSongs: false,
 error: ''
 });
 
-const [sorting, setSorting] = useState({
-sortedIndices: [],
-i: 0,
-j: 0,
-comparisons: 0,
-autoSkipped: 0,
-preferences: {},
-history: [],
-skippedPairs: new Set(),
-winCounts: {},
-lossCounts: {},
-lastEstimateUpdate: 0,
-estimatedRemaining: 0,
-notificationShownFor: new Set(),
-pinnedTop: new Set(),
-pinnedBottom: new Set()
-});
+const [sorting, setSorting] = useState(blankSorting);
 
 const getColorsFromAutoSave = () => {
 const saves = loadAutoSaves();
@@ -1048,10 +1324,21 @@ const [rymHomeTab, setRymHomeTab] = useState(null);
 const homeTab = rymHomeTab || (autoSaves.length > 0 ? 'ongoing' : 'recommended');
 // Recommendation lists the homepage matched with Apple Music when the file was imported
 const rymLists = rym ? rym.lists : null;
+// Off by default: only full albums, one per edition. On: every single, EP, remix pack and edition.
+const [showAllReleases, setShowAllReleases] = useState(() => localStorage.getItem('ranker_show_all_releases') === 'true');
+const toggleShowAllReleases = () => setShowAllReleases(v => { try { localStorage.setItem('ranker_show_all_releases', String(!v)); } catch (_) { } return !v; });
+// The albums listed in the picker: full albums only unless the toggle is on, plus anything already ticked.
+// Bandcamp releases have no track counts, so they're all listed.
+const pickerAlbums = React.useMemo(() => {
+const albums = state.albums || [];
+if (showAllReleases || albums.some(a => a.source === 'bandcamp')) return albums;
+const keep = new Set(cleanAlbums(albums));
+return albums.filter(a => keep.has(a) || state.selectedAlbums.has(a.collectionId));
+}, [state.albums, state.selectedAlbums, showAllReleases]);
 // RYM ratings of the albums in the open album picker
 const rymPickerRatings = React.useMemo(
-() => (rym && state.stage === 'selectAlbums' ? rymRatingsFor(rym, state.selectedArtist?.artistName, state.albums) : new Map()),
-[rym, state.stage, state.selectedArtist, state.albums]
+() => (rym && state.stage === 'selectAlbums' ? rymRatingsFor(rym, state.selectedArtist?.artistName, pickerAlbums) : new Map()),
+[rym, state.stage, state.selectedArtist, pickerAlbums]
 );
 const fileInputRef = useRef(null);
 const autoSaveTimerRef = useRef(null);
@@ -1181,14 +1468,7 @@ state: {
 selectedAlbums: Array.from(state.selectedAlbums),
 excludedSongs: Array.from(state.excludedSongs)
 },
-sorting: {
-...sorting,
-history: [],
-skippedPairs: Array.from(sorting.skippedPairs),
-notificationShownFor: Array.from(sorting.notificationShownFor),
-pinnedTop: Array.from(sorting.pinnedTop),
-pinnedBottom: Array.from(sorting.pinnedBottom)
-},
+sorting: serializeSort(sorting),
 search: {
 artistName: search.artistName,
 albumName: search.albumName,
@@ -1203,19 +1483,8 @@ if (autoSaveStatusTimerRef.current) clearTimeout(autoSaveStatusTimerRef.current)
 autoSaveStatusTimerRef.current = setTimeout(() => setAutoSaveStatus('idle'), 2500);
 };
 
-// Save every 5 comparisons
-if (sorting.comparisons > 0 && sorting.comparisons % 5 === 0) {
+// Save after every pick (and any other change), so reloading never loses progress
 doSave();
-}
-
-// Also save on interval as fallback
-autoSaveTimerRef.current = setInterval(doSave, 10000);
-
-return () => {
-if (autoSaveTimerRef.current) {
-clearInterval(autoSaveTimerRef.current);
-}
-};
 }
 }, [state, sorting, search]);
 
@@ -1229,14 +1498,7 @@ state: {
 selectedAlbums: Array.from(state.selectedAlbums),
 excludedSongs: Array.from(state.excludedSongs)
 },
-sorting: {
-...sorting,
-history: [],
-skippedPairs: Array.from(sorting.skippedPairs),
-notificationShownFor: Array.from(sorting.notificationShownFor),
-pinnedTop: Array.from(sorting.pinnedTop),
-pinnedBottom: Array.from(sorting.pinnedBottom)
-},
+sorting: serializeSort(sorting),
 search: {
 artistName: search.artistName,
 albumName: search.albumName,
@@ -1253,12 +1515,13 @@ autoSaveStatusTimerRef.current = setTimeout(() => setAutoSaveStatus('idle'), 250
 }, [state.stage]);
 
 useEffect(() => {
-if (state.stage === 'sorting' && sorting.j < sorting.sortedIndices.length - 1) {
-const color1 = state.songData[sorting.sortedIndices[sorting.j]]?.color || '#ff0080';
-const color2 = state.songData[sorting.sortedIndices[sorting.j + 1]]?.color || '#7928ca';
+const pair = state.stage === 'sorting' ? sortPair(sorting) : null;
+if (pair) {
+const color1 = state.songData[pair[0]]?.color || '#ff0080';
+const color2 = state.songData[pair[1]]?.color || '#7928ca';
 setBgColors([color1, color2]);
 }
-}, [sorting.j, state.stage, sorting.sortedIndices, state.songData]);
+}, [sorting.current, sorting.probe, sorting.flip, state.stage, state.songData]);
 
 useEffect(() => {
 return () => {
@@ -1269,7 +1532,7 @@ playingAudio.audio.pause();
 }, [playingAudio.audio]);
 
 const toggleAudio = (songIndex) => {
-const song = state.songData[sorting.sortedIndices[songIndex]];
+const song = state.songData[songIndex];
 
 if (!song?.previewUrl) return;
 
@@ -1292,7 +1555,7 @@ setPlayingAudio({ index: songIndex, audio });
 const handleUrlImport = async () => {
 const url = urlInput.trim();
 if (!url) {
-setSearch(s => ({ ...s, error: 'Please enter a URL' }));
+setSearch(s => ({ ...s, error: 'Paste a Bandcamp link first.' }));
 return;
 }
 
@@ -1308,14 +1571,10 @@ setState(s => ({ ...s, mode: 'artist', stage: 'search' }));
 setSearch(s => ({ ...s, artistName: url }));
 await handleBandcampArtist(url);
 }
-} else if (isSpotifyUrl(url)) {
-setSearch(s => ({ ...s, error: 'Spotify import is not supported yet. Only Bandcamp links work for now.' }));
-} else if (isAppleMusicUrl(url)) {
-setSearch(s => ({ ...s, error: 'Apple Music import is not supported yet. Only Bandcamp links work for now.' }));
-} else if (isDeezerUrl(url)) {
-setSearch(s => ({ ...s, error: 'Deezer import is not supported yet. Only Bandcamp links work for now.' }));
+} else if (isSpotifyUrl(url) || isAppleMusicUrl(url) || isDeezerUrl(url)) {
+setSearch(s => ({ ...s, error: "Only Bandcamp links can be imported. For Spotify, Apple Music or Deezer, close this and search for the artist or album instead." }));
 } else {
-setSearch(s => ({ ...s, error: 'Unsupported URL. Please use Bandcamp, Spotify, Apple Music, or Deezer links.' }));
+setSearch(s => ({ ...s, error: "That isn't a Bandcamp link. It should look like https://artist.bandcamp.com or https://artist.bandcamp.com/album/name." }));
 }
 };
 
@@ -1378,7 +1637,7 @@ setSearch(s => ({ ...s, error: 'Failed to load artist. Please make sure the URL 
 };
 
 const handleBandcampAlbum = async (url) => {
-setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
+setSearch(s => ({ ...s, loadingSongs: true, loadingId: null, error: '' }));
 
 try {
 const html = await fetchBandcampHtml(url);
@@ -1442,7 +1701,6 @@ source: 'bandcamp',
 bandcampUrl: url
 }));
 
-const shuffledIndices = shuffleArray(uniqueTracks.map((_, idx) => idx));
 
 setState(s => ({
 ...s,
@@ -1461,24 +1719,7 @@ artist: albumArtist
 stage: 'sorting'
 }));
 
-const totalComparisons = (uniqueTracks.length * (uniqueTracks.length - 1)) / 2;
-setSorting({
-sortedIndices: shuffledIndices,
-i: 0,
-j: 0,
-comparisons: 0,
-autoSkipped: 0,
-preferences: {},
-history: [],
-skippedPairs: new Set(),
-winCounts: {},
-lossCounts: {},
-lastEstimateUpdate: 0,
-estimatedRemaining: totalComparisons,
-notificationShownFor: new Set(),
-pinnedTop: new Set(),
-pinnedBottom: new Set()
-});
+setSorting(startSort(uniqueTracks.length));
 
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) {
@@ -1673,7 +1914,7 @@ setSearch(s => ({ ...s, error: 'Could not reach the music search. Try again in a
 };
 
 const selectArtistForAlbums = async (artist) => {
-setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
+setSearch(s => ({ ...s, loadingSongs: true, loadingId: 'artist:' + artist.artistId, error: '' }));
 try {
 const albumsData = await jsonpRequest(
 `https://itunes.apple.com/lookup?id=${artist.artistId}&entity=album&limit=200`
@@ -1682,9 +1923,10 @@ if (!albumsData.results || albumsData.results.length <= 1) {
 setSearch(s => ({ ...s, error: 'No albums found.', loadingSongs: false }));
 return;
 }
-const artistAlbums = albumsData.results.slice(1).filter(item => item.wrapperType === 'collection');
-// Start with the albums they rated on RYM selected (none without an import)
-const preselected = new Set(rymRatingsFor(rym, artist.artistName, artistAlbums).keys());
+const artistAlbums = sortReleases(albumsData.results.slice(1).filter(item => item.wrapperType === 'collection'));
+// Start with the albums they rated on RYM selected (none without an import), matched against the albums on
+// show so a rating picks the main edition
+const preselected = new Set(rymRatingsFor(rym, artist.artistName, showAllReleases ? artistAlbums : cleanAlbums(artistAlbums)).keys());
 // Save artist + selection into the current active tab
 setRankingTabs(prev => prev.map(t => t.id === activeTabId
 ? { ...t, label: artist.artistName, artist, albums: artistAlbums, selectedAlbums: preselected, ready: false }
@@ -1699,7 +1941,7 @@ setSearch(s => ({ ...s, error: 'Could not load the albums. Try again in a moment
 };
 
 const selectSingleAlbum = async (item) => {
-setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
+setSearch(s => ({ ...s, loadingSongs: true, loadingId: 'album:' + item.collectionId, error: '' }));
 try {
 const songsData = await jsonpRequest(
 `https://itunes.apple.com/lookup?id=${item.collectionId}&entity=song&limit=200`
@@ -1747,13 +1989,13 @@ const firstTab = createNewTab('artist');
 setRankingTabs([firstTab]);
 setActiveTabId(firstTab.id);
 setState(s => ({ ...s, mode: 'artist', stage: 'search' }));
-setSearch(s => ({ ...s, artistName: rec.hit.artistName, suggestions: [], page: 0, error: '', loadingSongs: true }));
+setSearch(s => ({ ...s, artistName: rec.hit.artistName, suggestions: [], page: 0, error: '', loadingSongs: true, loadingId: null }));
 } else {
 setRankingTabs([]);
 setActiveTabId(null);
 setShowAlbumSearch(true);
 setState(s => ({ ...s, mode: 'album', stage: 'search' }));
-setSearch(s => ({ ...s, albumName: '', albumArtist: '', albumYear: '', suggestions: [], page: 0, error: '', loadingSongs: true }));
+setSearch(s => ({ ...s, albumName: '', albumArtist: '', albumYear: '', suggestions: [], page: 0, error: '', loadingSongs: true, loadingId: null }));
 }
 setPendingRec(rec);
 };
@@ -1768,28 +2010,24 @@ else selectSingleAlbum({ ...rec.hit, type: 'album' });
 
 const startSingleAlbumRanking = () => {
 const { uniqueTracks } = state.pickedAlbum;
-const shuffledIndices = shuffleArray(uniqueTracks.map((_, idx) => idx));
 setState(s => ({ ...s, stage: 'sorting', pickedAlbum: null }));
-const totalComparisons = (uniqueTracks.length * (uniqueTracks.length - 1)) / 2;
-setSorting({ sortedIndices: shuffledIndices, i: 0, j: 0, comparisons: 0, autoSkipped: 0, preferences: {}, history: [], skippedPairs: new Set(), winCounts: {}, lossCounts: {}, lastEstimateUpdate: 0, estimatedRemaining: totalComparisons, notificationShownFor: new Set(), pinnedTop: new Set(), pinnedBottom: new Set() });
+setSorting(startSort(uniqueTracks.length));
 };
 
 const startRankingFromAlbumTabs = async () => {
 const readyTabs = rankingTabs.filter(t => t.ready);
 if (readyTabs.length === 0) { setSearch(s => ({ ...s, error: 'Pick at least one album first.' })); return; }
-setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
+setSearch(s => ({ ...s, loadingSongs: true, loadingId: 'start', error: '' }));
 try {
 const seenSongs = new Map();
 const allUsedAlbums = [];
 readyTabs.forEach(tab => {
-tab.songData.forEach(track => { const key = track.name.toLowerCase().trim(); if (!seenSongs.has(key)) seenSongs.set(key, track); });
+tab.songData.forEach(track => { const key = songKey(track.name); if (!seenSongs.has(key)) seenSongs.set(key, track); });
 allUsedAlbums.push(...tab.usedAlbums);
 });
 const uniqueTracks = Array.from(seenSongs.values());
-const shuffledIndices = shuffleArray(uniqueTracks.map((_, idx) => idx));
 setState(s => ({ ...s, songData: uniqueTracks, songs: uniqueTracks.map(t => t.name), usedAlbums: allUsedAlbums, selectedArtist: readyTabs[0].artist, stage: 'sorting' }));
-const totalComparisons = (uniqueTracks.length * (uniqueTracks.length - 1)) / 2;
-setSorting({ sortedIndices: shuffledIndices, i: 0, j: 0, comparisons: 0, autoSkipped: 0, preferences: {}, history: [], skippedPairs: new Set(), winCounts: {}, lossCounts: {}, lastEstimateUpdate: 0, estimatedRemaining: totalComparisons, notificationShownFor: new Set(), pinnedTop: new Set(), pinnedBottom: new Set() });
+setSorting(startSort(uniqueTracks.length));
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) { setSearch(s => ({ ...s, error: 'Could not start the ranking. Try again.', loadingSongs: false })); }
 };
@@ -1802,10 +2040,12 @@ const tabsWithSaved = activeTabSelectionOverride !== undefined
 : rankingTabs;
 const validTabs = tabsWithSaved.filter(t => t.artist && t.selectedAlbums && t.selectedAlbums.size > 0);
 if (validTabs.length === 0) { setSearch(s => ({ ...s, error: 'Pick at least one album first.' })); return; }
-setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
+setSearch(s => ({ ...s, loadingSongs: true, loadingId: 'start', error: '' }));
 try {
 const allTracks = [];
 const albumsList = [];
+const appleIds = validTabs.flatMap(tab => [...tab.selectedAlbums].filter(id => { const a = tab.albums.find(al => al.collectionId === id); return a && a.source !== 'bandcamp'; }));
+const appleTracks = await fetchAppleAlbumTracks(appleIds);
 for (const tab of validTabs) {
 for (const albumId of tab.selectedAlbums) {
 const album = tab.albums.find(a => a.collectionId === albumId);
@@ -1819,19 +2059,17 @@ albumsList.push({ name: album.collectionName, artist: album.artistName });
 (tralbumData.trackinfo || []).forEach(track => { allTracks.push({ trackName: track.title, artworkUrl100: album.artworkUrl100, collectionName: album.collectionName, previewUrl: track.file?.['mp3-128'] || null, artistName: album.artistName, trackNumber: track.track_num || null, source: 'bandcamp', bandcampUrl: album.bandcampUrl }); });
 }
 } else {
-const songsData = await jsonpRequest(`https://itunes.apple.com/lookup?id=${albumId}&entity=song&limit=200`);
-if (songsData.results && songsData.results.length > 1) {
+const tracks = appleTracks.get(albumId) || [];
+if (tracks.length) {
 albumsList.push({ name: album.collectionName, artist: album.artistName });
-allTracks.push(...songsData.results.slice(1).filter(item => item.wrapperType === 'track' && item.kind === 'song'));
+allTracks.push(...tracks);
 }
 }
 }
 }
 const uniqueTracks = await processTracksToUniqueSongs(allTracks);
-const shuffledIndices = shuffleArray(uniqueTracks.map((_, idx) => idx));
 setState(s => ({ ...s, songData: uniqueTracks, songs: uniqueTracks.map(t => t.name), usedAlbums: albumsList, selectedArtist: validTabs[0].artist, stage: 'sorting' }));
-const totalComparisons = (uniqueTracks.length * (uniqueTracks.length - 1)) / 2;
-setSorting({ sortedIndices: shuffledIndices, i: 0, j: 0, comparisons: 0, autoSkipped: 0, preferences: {}, history: [], skippedPairs: new Set(), winCounts: {}, lossCounts: {}, lastEstimateUpdate: 0, estimatedRemaining: totalComparisons, notificationShownFor: new Set(), pinnedTop: new Set(), pinnedBottom: new Set() });
+setSorting(startSort(uniqueTracks.length));
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) { setSearch(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.', loadingSongs: false })); }
 };
@@ -1842,11 +2080,12 @@ setSearch(s => ({ ...s, error: 'Pick at least one album first.' }));
 return;
 }
 
-setSearch(s => ({ ...s, loadingSongs: true, error: '' }));
+setSearch(s => ({ ...s, loadingSongs: true, loadingId: 'start', error: '' }));
 
 try {
 const allTracks = [];
 const albumsList = [];
+const appleTracks = await fetchAppleAlbumTracks([...state.selectedAlbums].filter(id => state.albums.find(a => a.collectionId === id)?.source !== 'bandcamp'));
 
 for (const albumId of state.selectedAlbums) {
 const album = state.albums.find(a => a.collectionId === albumId);
@@ -1878,30 +2117,15 @@ bandcampUrl: album.bandcampUrl
 });
 }
 } else {
-const songsData = await jsonpRequest(
-`https://itunes.apple.com/lookup?id=${albumId}&entity=song&limit=200`
-);
-
-if (songsData.results && songsData.results.length > 1) {
-const albumInfo = state.albums.find(a => a.collectionId === albumId);
-if (albumInfo) {
-albumsList.push({
-name: albumInfo.collectionName,
-artist: albumInfo.artistName
-});
-}
-
-const tracks = songsData.results
-.slice(1)
-.filter(item => item.wrapperType === 'track' && item.kind === 'song');
-
+const tracks = appleTracks.get(albumId) || [];
+if (tracks.length) {
+if (album) albumsList.push({ name: album.collectionName, artist: album.artistName });
 allTracks.push(...tracks);
 }
 }
 }
 
 const uniqueTracks = await processTracksToUniqueSongs(allTracks);
-const shuffledIndices = shuffleArray(uniqueTracks.map((_, idx) => idx));
 
 setState(s => ({
 ...s,
@@ -1911,24 +2135,7 @@ usedAlbums: albumsList,
 stage: 'sorting'
 }));
 
-const totalComparisons = (uniqueTracks.length * (uniqueTracks.length - 1)) / 2;
-setSorting({
-sortedIndices: shuffledIndices,
-i: 0,
-j: 0,
-comparisons: 0,
-autoSkipped: 0,
-preferences: {},
-history: [],
-skippedPairs: new Set(),
-winCounts: {},
-lossCounts: {},
-lastEstimateUpdate: 0,
-estimatedRemaining: totalComparisons,
-notificationShownFor: new Set(),
-pinnedTop: new Set(),
-pinnedBottom: new Set()
-});
+setSorting(startSort(uniqueTracks.length));
 
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) {
@@ -1936,366 +2143,64 @@ setSearch(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.
 }
 };
 
+// Position in the ranking so far (-1 if not placed yet)
 const getCurrentPosition = (songIdx) => {
-return sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx)).indexOf(songIdx);
+return rankedSoFar(sorting).filter(idx => !state.excludedSongs.has(idx)).indexOf(songIdx);
 };
 
-const canMoveToBest = (songIdx) => {
-const position = getCurrentPosition(songIdx);
-const activeSongs = sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx));
-const topSection = activeSongs.slice(0, Math.ceil(activeSongs.length * 0.1));
-return !topSection.includes(songIdx);
-};
+const canMoveToBest = (songIdx) => !sorting.pinnedTop.has(songIdx);
+const canMoveToWorst = (songIdx) => !sorting.pinnedBottom.has(songIdx);
 
-const canMoveToWorst = (songIdx) => {
-const position = getCurrentPosition(songIdx);
-const activeSongs = sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx));
-const bottomSection = activeSongs.slice(-Math.ceil(activeSongs.length * 0.1));
-return !bottomSection.includes(songIdx);
-};
-
-const checkForNotification = (idx, type) => {
-const count = type === 'win' ? (sorting.winCounts[idx] || 0) : (sorting.lossCounts[idx] || 0);
+// After 10 wins (or losses), offers to send a song that isn't near that end yet straight there
+const checkForNotification = (next, idx, type) => {
+const count = type === 'win' ? (next.winCounts[idx] || 0) : (next.lossCounts[idx] || 0);
 const notificationKey = `${idx}-${type}`;
-
-if (count === 10 && !sorting.notificationShownFor.has(notificationKey) && !notification) {
-const currentPos = getCurrentPosition(idx);
+if (count !== 10 || next.notificationShownFor.has(notificationKey) || notification) return;
+const ranked = rankedSoFar(next).filter(i => !state.excludedSongs.has(i));
+const pos = ranked.indexOf(idx);
+if (pos === -1) return;
+if (type === 'win' && pos < ranked.length * 0.2) return;
+if (type === 'loss' && pos > ranked.length * 0.8) return;
+setSorting(s => ({ ...s, notificationShownFor: new Set([...s.notificationShownFor, notificationKey]) }));
 const songName = state.songs[idx];
-const totalActive = state.songs.length - state.excludedSongs.size;
-
-if (type === 'win' && currentPos < totalActive * 0.2) {
-return;
-}
-if (type === 'loss' && currentPos > totalActive * 0.8) {
-return;
-}
-
-setSorting(s => ({
-...s,
-notificationShownFor: new Set([...s.notificationShownFor, notificationKey])
-}));
-
-if (type === 'win') {
-setNotification({
-message: `"${songName}" keeps winning. Move it to the top?`,
-type: 'trending-up',
-songIdx: idx
-});
-} else {
-setNotification({
-message: `"${songName}" keeps losing. Move it to the bottom?`,
-type: 'trending-down',
-songIdx: idx
-});
-}
-}
+setNotification(type === 'win'
+? { message: `"${songName}" keeps winning. Move it to the top?`, type: 'trending-up', songIdx: idx }
+: { message: `"${songName}" keeps losing. Move it to the bottom?`, type: 'trending-down', songIdx: idx });
 };
 
-const makeSmartAssumption = useCallback((idx1, idx2) => {
-const pairKey1 = `${idx1}-${idx2}`;
-const pairKey2 = `${idx2}-${idx1}`;
-
-if (sorting.skippedPairs.has(pairKey1) || sorting.skippedPairs.has(pairKey2)) {
-return null;
-}
-
-if (sorting.pinnedTop.has(idx1) && !sorting.pinnedTop.has(idx2)) return 'song1';
-if (sorting.pinnedTop.has(idx2) && !sorting.pinnedTop.has(idx1)) return 'song2';
-if (sorting.pinnedBottom.has(idx1) && !sorting.pinnedBottom.has(idx2)) return 'song2';
-if (sorting.pinnedBottom.has(idx2) && !sorting.pinnedBottom.has(idx1)) return 'song1';
-
-for (let middle in sorting.preferences) {
-const middleIdx = parseInt(middle);
-if (sorting.preferences[idx1]?.[middleIdx] === 'win' && sorting.preferences[middleIdx]?.[idx2] === 'win') {
-return 'song1';
-}
-if (sorting.preferences[idx2]?.[middleIdx] === 'win' && sorting.preferences[middleIdx]?.[idx1] === 'win') {
-return 'song2';
-}
-}
-if (sorting.preferences[idx1]?.[idx2] === 'win') return 'song1';
-if (sorting.preferences[idx2]?.[idx1] === 'win') return 'song2';
-return null;
-}, [sorting.preferences, sorting.skippedPairs, sorting.pinnedTop, sorting.pinnedBottom]);
-
-const updateEstimate = useCallback(() => {
-const activeSongs = state.songs.length - state.excludedSongs.size;
-const totalPossible = (activeSongs * (activeSongs - 1)) / 2;
-const made = sorting.comparisons;
-const skipped = sorting.autoSkipped;
-
-const remaining = Math.max(0, totalPossible - made - skipped);
-const estimatedSkipRate = made > 0 ? skipped / made : 0.3;
-const estimatedRemainingManual = Math.ceil(remaining * (1 - estimatedSkipRate));
-// Store estimated TOTAL (done + still to do), never less than comparisons already made
-const estimatedTotal = Math.max(made + 1, made + estimatedRemainingManual);
-
-setSorting(s => ({ ...s, estimatedRemaining: estimatedTotal, lastEstimateUpdate: made }));
-}, [state.songs.length, state.excludedSongs.size, sorting.comparisons, sorting.autoSkipped]);
-
-const moveToNextComparison = useCallback((indices, newI, newJ, newPrefs, newWinCounts, newLossCounts, skippedPairs) => {
-let nextJ = newJ + 1;
-let nextI = newI;
-let autoSkipCount = 0;
-
-// Track the first skipped pair we encounter, to use as fallback
-// if no fresh (never-skipped) pair exists in the remainder of the sort
-let fallbackI = null;
-let fallbackJ = null;
-let fallbackAutoSkipCount = 0;
-
-while (true) {
-if (nextJ < state.songs.length - 1 - nextI) {
-const idx1 = indices[nextJ];
-const idx2 = indices[nextJ + 1];
-
-if (state.excludedSongs.has(idx1) || state.excludedSongs.has(idx2) || idx1 === idx2) {
-nextJ++;
-continue;
-}
-
-const assumption = makeSmartAssumption(idx1, idx2);
-if (assumption) {
-autoSkipCount++;
-if (assumption === 'song2') {
-[indices[nextJ], indices[nextJ + 1]] = [indices[nextJ + 1], indices[nextJ]];
-}
-nextJ++;
-} else {
-// Check if this is a previously skipped pair
-const pairKey = `${idx1}-${idx2}`;
-const reversePairKey = `${idx2}-${idx1}`;
-const isSkipped = skippedPairs && (skippedPairs.has(pairKey) || skippedPairs.has(reversePairKey));
-
-if (isSkipped) {
-// Save as fallback, keep scanning for a fresh pair
-if (fallbackI === null) {
-fallbackI = nextI;
-fallbackJ = nextJ;
-fallbackAutoSkipCount = autoSkipCount;
-}
-nextJ++;
-} else {
-// Fresh pair — show it immediately
-setSorting(s => ({
-...s,
-i: nextI,
-j: nextJ,
-sortedIndices: indices,
-preferences: newPrefs,
-winCounts: newWinCounts,
-lossCounts: newLossCounts,
-autoSkipped: s.autoSkipped + autoSkipCount
-}));
-return;
-}
-}
-} else {
-nextI++;
-if (nextI < state.songs.length - 1) {
-nextJ = 0;
-} else {
-// Exhausted all comparisons
-if (fallbackI !== null) {
-// There are still skipped pairs to resolve — show the first one
-setSorting(s => ({
-...s,
-i: fallbackI,
-j: fallbackJ,
-sortedIndices: indices,
-preferences: newPrefs,
-winCounts: newWinCounts,
-lossCounts: newLossCounts,
-autoSkipped: s.autoSkipped + fallbackAutoSkipCount
-}));
-} else {
-setSorting(s => ({
-...s,
-sortedIndices: indices,
-preferences: newPrefs,
-winCounts: newWinCounts,
-lossCounts: newLossCounts,
-autoSkipped: s.autoSkipped + autoSkipCount
-}));
-setState(s => ({ ...s, stage: 'results' }));
-}
-return;
-}
-}
-}
-}, [state.songs.length, state.excludedSongs, makeSmartAssumption]);
-
-const handlePreference = useCallback((preferred) => {
+const stopAudio = () => {
 if (playingAudio.audio) {
 playingAudio.audio.pause();
 setPlayingAudio({ index: null, audio: null });
 }
-
-const idx1 = sorting.sortedIndices[sorting.j];
-const idx2 = sorting.sortedIndices[sorting.j + 1];
-
-const historyEntry = {
-sortedIndices: [...sorting.sortedIndices],
-i: sorting.i,
-j: sorting.j,
-comparisons: sorting.comparisons,
-preferences: JSON.parse(JSON.stringify(sorting.preferences)),
-winCounts: { ...sorting.winCounts },
-lossCounts: { ...sorting.lossCounts }
 };
 
-const newPreferences = { ...sorting.preferences };
-const newWinCounts = { ...sorting.winCounts };
-const newLossCounts = { ...sorting.lossCounts };
+// Shows the next state of the sort, and the results once nothing is left to ask
+const applySort = (next) => {
+setSorting(next);
+if (next.done) setState(st => ({ ...st, stage: 'results' }));
+};
 
-if (preferred === 'song1') {
-newPreferences[idx1] = { ...(newPreferences[idx1] || {}), [idx2]: 'win' };
-newPreferences[idx2] = { ...(newPreferences[idx2] || {}), [idx1]: 'loss' };
-newWinCounts[idx1] = (newWinCounts[idx1] || 0) + 1;
-newLossCounts[idx2] = (newLossCounts[idx2] || 0) + 1;
-checkForNotification(idx1, 'win');
-checkForNotification(idx2, 'loss');
-} else {
-newPreferences[idx2] = { ...(newPreferences[idx2] || {}), [idx1]: 'win' };
-newPreferences[idx1] = { ...(newPreferences[idx1] || {}), [idx2]: 'loss' };
-newWinCounts[idx2] = (newWinCounts[idx2] || 0) + 1;
-newLossCounts[idx1] = (newLossCounts[idx1] || 0) + 1;
-checkForNotification(idx2, 'win');
-checkForNotification(idx1, 'loss');
-}
-
-const newIndices = [...sorting.sortedIndices];
-if (preferred === 'song2') {
-[newIndices[sorting.j], newIndices[sorting.j + 1]] = [newIndices[sorting.j + 1], newIndices[sorting.j]];
-}
-
-const newComparisons = sorting.comparisons + 1;
-
-// Remove the just-answered pair from skippedPairs so it isn't shown again
-const newSkippedPairs = new Set(sorting.skippedPairs);
-newSkippedPairs.delete(`${idx1}-${idx2}`);
-newSkippedPairs.delete(`${idx2}-${idx1}`);
-
-setSorting(s => ({
-...s,
-comparisons: newComparisons,
-skippedPairs: newSkippedPairs,
-history: [...s.history, historyEntry]
-}));
-
-if (newComparisons - sorting.lastEstimateUpdate >= 5) {
-setTimeout(updateEstimate, 0);
-}
-
-moveToNextComparison(newIndices, sorting.i, sorting.j, newPreferences, newWinCounts, newLossCounts, newSkippedPairs);
-}, [sorting, playingAudio.audio, moveToNextComparison, updateEstimate]);
+// The user picked a song (by its index in state.songs)
+const handlePreference = (winnerIdx) => {
+const pair = sortPair(sorting);
+if (!pair || !pair.includes(winnerIdx)) return;
+stopAudio();
+const next = answerSort(sorting, winnerIdx);
+applySort(next);
+checkForNotification(next, winnerIdx, 'win');
+checkForNotification(next, pair[0] === winnerIdx ? pair[1] : pair[0], 'loss');
+};
 
 const handleUndo = () => {
-if (playingAudio.audio) {
-playingAudio.audio.pause();
-setPlayingAudio({ index: null, audio: null });
-}
-
+stopAudio();
 if (sorting.history.length === 0) return;
-
-const lastState = sorting.history[sorting.history.length - 1];
-setSorting({
-...sorting,
-sortedIndices: lastState.sortedIndices,
-i: lastState.i,
-j: lastState.j,
-comparisons: lastState.comparisons,
-preferences: lastState.preferences,
-winCounts: lastState.winCounts,
-lossCounts: lastState.lossCounts,
-history: sorting.history.slice(0, -1)
-});
+applySort(undoSort(sorting, state.excludedSongs));
 };
 
 const handleUnsure = () => {
-if (playingAudio.audio) {
-playingAudio.audio.pause();
-setPlayingAudio({ index: null, audio: null });
-}
-
-const idx1 = sorting.sortedIndices[sorting.j];
-const idx2 = sorting.sortedIndices[sorting.j + 1];
-const pairKey = `${idx1}-${idx2}`;
-const reversePairKey = `${idx2}-${idx1}`;
-
-const newSkippedPairs = new Set(sorting.skippedPairs);
-newSkippedPairs.add(pairKey);
-newSkippedPairs.add(reversePairKey);
-
-// Scan forward for the next fresh (non-skipped) pair,
-// falling back to the first skipped pair if nothing fresh found
-const indices = sorting.sortedIndices;
-const n = state.songs.length;
-let scanI = sorting.i;
-let scanJ = sorting.j + 1;
-let fallbackI = null;
-let fallbackJ = null;
-
-outerScan: while (true) {
-if (scanJ < n - 1 - scanI) {
-const si1 = indices[scanJ];
-const si2 = indices[scanJ + 1];
-
-if (state.excludedSongs.has(si1) || state.excludedSongs.has(si2) || si1 === si2) {
-scanJ++;
-continue;
-}
-
-const sk1 = `${si1}-${si2}`;
-const sk2 = `${si2}-${si1}`;
-const isPairSkipped = newSkippedPairs.has(sk1) || newSkippedPairs.has(sk2);
-
-// Check if it's auto-resolvable
-const canAutoResolve = (() => {
-if (sorting.pinnedTop.has(si1) && !sorting.pinnedTop.has(si2)) return true;
-if (sorting.pinnedTop.has(si2) && !sorting.pinnedTop.has(si1)) return true;
-if (sorting.pinnedBottom.has(si1) && !sorting.pinnedBottom.has(si2)) return true;
-if (sorting.pinnedBottom.has(si2) && !sorting.pinnedBottom.has(si1)) return true;
-if (isPairSkipped) return false;
-for (let mid in sorting.preferences) {
-const m = parseInt(mid);
-if (sorting.preferences[si1]?.[m] === 'win' && sorting.preferences[m]?.[si2] === 'win') return true;
-if (sorting.preferences[si2]?.[m] === 'win' && sorting.preferences[m]?.[si1] === 'win') return true;
-}
-if (sorting.preferences[si1]?.[si2] === 'win') return true;
-if (sorting.preferences[si2]?.[si1] === 'win') return true;
-return false;
-})();
-
-if (canAutoResolve) {
-scanJ++;
-continue;
-}
-
-if (!isPairSkipped) {
-// Fresh pair found!
-setSorting(s => ({ ...s, i: scanI, j: scanJ, skippedPairs: newSkippedPairs }));
-return;
-} else {
-// Skipped pair - save as fallback
-if (fallbackI === null) { fallbackI = scanI; fallbackJ = scanJ; }
-scanJ++;
-}
-} else {
-scanI++;
-if (scanI < n - 1) {
-scanJ = 0;
-} else {
-// No fresh pairs remain
-if (fallbackI !== null) {
-setSorting(s => ({ ...s, i: fallbackI, j: fallbackJ, skippedPairs: newSkippedPairs }));
-} else {
-setState(st => ({ ...st, stage: 'results' }));
-}
-return;
-}
-}
-}
+stopAudio();
+applySort(skipSort(sorting));
 };
 
 const excludeSong = (songIdx) => {
@@ -2308,77 +2213,33 @@ const newExcluded = new Set(s.excludedSongs);
 newExcluded.add(songIdx);
 return { ...s, excludedSongs: newExcluded };
 });
-
-if (sorting.sortedIndices[sorting.j] === songIdx || sorting.sortedIndices[sorting.j + 1] === songIdx) {
-setSorting(s => {
-let newJ = s.j + 1;
-let newI = s.i;
-
-if (newJ >= state.songs.length - 1 - s.i) {
-newI = s.i + 1;
-newJ = 0;
-if (newI >= state.songs.length - 1) {
-setState(st => ({ ...st, stage: 'results' }));
-}
-}
-
-return { ...s, i: newI, j: newJ };
-});
-}
+stopAudio();
+applySort(excludeFromSort(sorting, songIdx));
 }
 });
 setModalOpen(true);
 };
 
-const handleRightClick = (e, songIndex) => {
+const handleRightClick = (e, songIdx) => {
 e.preventDefault();
-
-const songIdx = sorting.sortedIndices[songIndex];
-const canBest = canMoveToBest(songIdx);
-const canWorst = canMoveToWorst(songIdx);
-
 setContextMenu({
 x: e.clientX,
 y: e.clientY,
-songIndex,
-canMoveBest: canBest,
-canMoveWorst: canWorst
+songIdx,
+canMoveBest: canMoveToBest(songIdx),
+canMoveWorst: canMoveToWorst(songIdx)
 });
 };
 
 const markAsBest = (songIdx) => {
-setSorting(s => ({
-...s,
-pinnedTop: new Set([...s.pinnedTop, songIdx])
-}));
-
-const pinnedTopSongs = sorting.sortedIndices.filter(idx =>
-sorting.pinnedTop.has(idx) || idx === songIdx
-);
-const otherSongs = sorting.sortedIndices.filter(idx =>
-!sorting.pinnedTop.has(idx) && idx !== songIdx
-);
-
-const newIndices = [...pinnedTopSongs, ...otherSongs];
-setSorting(s => ({ ...s, sortedIndices: newIndices }));
+stopAudio();
+applySort(pinInSort(sorting, songIdx, 'top'));
 setContextMenu(null);
 };
 
 const markAsWorst = (songIdx) => {
-setSorting(s => ({
-...s,
-pinnedBottom: new Set([...s.pinnedBottom, songIdx])
-}));
-
-const pinnedBottomSongs = sorting.sortedIndices.filter(idx =>
-sorting.pinnedBottom.has(idx) || idx === songIdx
-);
-const otherSongs = sorting.sortedIndices.filter(idx =>
-!sorting.pinnedBottom.has(idx) && idx !== songIdx
-);
-
-const newIndices = [...otherSongs, ...pinnedBottomSongs];
-setSorting(s => ({ ...s, sortedIndices: newIndices }));
+stopAudio();
+applySort(pinInSort(sorting, songIdx, 'bottom'));
 setContextMenu(null);
 };
 
@@ -2390,32 +2251,63 @@ const moveToBottom = (songIdx) => {
 markAsWorst(songIdx);
 };
 
-const loadFromAutoSave = (autosave) => {
-try {
-const selectedAlbumsSet = new Set(autosave.state.selectedAlbums || []);
-const excludedSongsSet = new Set(autosave.state.excludedSongs || []);
-const skippedPairsSet = new Set(autosave.sorting.skippedPairs || []);
-const notificationShownForSet = new Set(autosave.sorting.notificationShownFor || []);
-const pinnedTopSet = new Set(autosave.sorting.pinnedTop || []);
-const pinnedBottomSet = new Set(autosave.sorting.pinnedBottom || []);
+// Keyboard picks: ← or 1 for the left song, → or 2 for the right, Ctrl/⌘+Z to undo
+useEffect(() => {
+if (state.stage !== 'sorting') return;
+const onKey = (e) => {
+const t = e.target;
+if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+const help = document.getElementById('helpModal');
+if (showProgress || modalOpen || contextMenu || showUrlImport || showTierlistExport || (help && !help.classList.contains('hidden'))) return;
+if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); handleUndo(); return; }
+if (e.ctrlKey || e.metaKey || e.altKey) return;
+const pair = sortPair(sorting);
+if (!pair) return;
+if (e.key === 'ArrowLeft' || e.key === '1') { e.preventDefault(); handlePreference(pair[0]); }
+else if (e.key === 'ArrowRight' || e.key === '2') { e.preventDefault(); handlePreference(pair[1]); }
+};
+window.addEventListener('keydown', onKey);
+return () => window.removeEventListener('keydown', onKey);
+});
 
-// Restore the sessionId so future saves overwrite this entry
-sessionIdRef.current = autosave.sessionId || autosave.id || null;
-
+// Puts a saved session (from an autosave or a Save Progress file) back on screen
+const restoreSession = (saved) => {
+const selectedAlbumsSet = new Set(saved.state.selectedAlbums || []);
+const excludedSongsSet = new Set(saved.state.excludedSongs || []);
+const songCount = (saved.state.songs || []).length;
+let stage = saved.state.stage;
+let nextSorting;
+if (stage === 'sorting') {
+// Carries on where it was; sessions from the old pairwise sorter switch over, keeping their answers
+nextSorting = restoreSort(saved.sorting || {}, songCount, excludedSongsSet);
+if (nextSorting.done) stage = 'results';
+} else {
+nextSorting = {
+...blankSorting(),
+...saved.sorting,
+songCount,
+history: [],
+skippedPairs: new Set(saved.sorting.skippedPairs || []),
+notificationShownFor: new Set(saved.sorting.notificationShownFor || []),
+pinnedTop: new Set(saved.sorting.pinnedTop || []),
+pinnedBottom: new Set(saved.sorting.pinnedBottom || [])
+};
+}
 setState({
-...autosave.state,
+...saved.state,
+stage,
 selectedAlbums: selectedAlbumsSet,
 excludedSongs: excludedSongsSet
 });
+setSorting(nextSorting);
+};
 
-setSorting({
-...autosave.sorting,
-history: [],
-skippedPairs: skippedPairsSet,
-notificationShownFor: notificationShownForSet,
-pinnedTop: pinnedTopSet,
-pinnedBottom: pinnedBottomSet
-});
+const loadFromAutoSave = (autosave) => {
+try {
+// Restore the sessionId so future saves overwrite this entry
+sessionIdRef.current = autosave.sessionId || autosave.id || null;
+
+restoreSession(autosave);
 
 if (autosave.search) {
 setSearch(s => ({
@@ -2447,14 +2339,7 @@ state: {
 selectedAlbums: Array.from(state.selectedAlbums),
 excludedSongs: Array.from(state.excludedSongs)
 },
-sorting: {
-...sorting,
-history: [],
-skippedPairs: Array.from(sorting.skippedPairs),
-notificationShownFor: Array.from(sorting.notificationShownFor),
-pinnedTop: Array.from(sorting.pinnedTop),
-pinnedBottom: Array.from(sorting.pinnedBottom)
-},
+sorting: serializeSort(sorting),
 search: {
 artistName: search.artistName,
 albumName: search.albumName,
@@ -2487,27 +2372,7 @@ if (!data.state || !data.sorting) {
 throw new Error('Invalid save file format');
 }
 
-const selectedAlbumsSet = new Set(data.state.selectedAlbums || []);
-const excludedSongsSet = new Set(data.state.excludedSongs || []);
-const skippedPairsSet = new Set(data.sorting.skippedPairs || []);
-const notificationShownForSet = new Set(data.sorting.notificationShownFor || []);
-const pinnedTopSet = new Set(data.sorting.pinnedTop || []);
-const pinnedBottomSet = new Set(data.sorting.pinnedBottom || []);
-
-setState({
-...data.state,
-selectedAlbums: selectedAlbumsSet,
-excludedSongs: excludedSongsSet
-});
-
-setSorting({
-...data.sorting,
-history: [],
-skippedPairs: skippedPairsSet,
-notificationShownFor: notificationShownForSet,
-pinnedTop: pinnedTopSet,
-pinnedBottom: pinnedBottomSet
-});
+restoreSession(data);
 
 if (data.search) {
 setSearch(s => ({
@@ -2691,7 +2556,7 @@ let txt = `\u00b5sic tools \u00b7 ranker\n`;
 txt += `${'─'.repeat(40)}\n`;
 txt += `${artistName} — Song Rankings\n`;
 if (credits) txt += `${credits}\n`;
-txt += `Generated: ${new Date().toLocaleString()}\n`;
+txt += `Generated: ${new Date().toLocaleString(undefined, { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })}\n`;
 txt += `${'─'.repeat(40)}\n\n`;
 const maxWidth = String(filteredIndices.length).length;
 filteredIndices.forEach((songIdx, rank) => {
@@ -2812,7 +2677,7 @@ const credits = getAlbumCredits();
 const headerLines = [
 { text: `${artistName} Rankings`, font: `bold ${titleFontSize}px system-ui, sans-serif`, color: headerTextColor },
 credits ? { text: credits, font: `${subFontSize}px system-ui, sans-serif`, color: headerSubColor } : null,
-{ text: `${total} songs · ${new Date().toLocaleDateString()}`, font: `${subFontSize}px system-ui, sans-serif`, color: headerSubColor },
+{ text: `${total} songs · ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`, font: `${subFontSize}px system-ui, sans-serif`, color: headerSubColor },
 { text: 'usic tools · ranker', font: `${tinyFontSize}px system-ui, sans-serif`, color: headerTinyColor },
 ].filter(Boolean);
 
@@ -2886,14 +2751,7 @@ state: {
 selectedAlbums: Array.from(state.selectedAlbums),
 excludedSongs: Array.from(state.excludedSongs)
 },
-sorting: {
-...sorting,
-history: [],
-skippedPairs: Array.from(sorting.skippedPairs),
-notificationShownFor: Array.from(sorting.notificationShownFor),
-pinnedTop: Array.from(sorting.pinnedTop),
-pinnedBottom: Array.from(sorting.pinnedBottom)
-},
+sorting: serializeSort(sorting),
 search: { artistName: search.artistName, albumName: search.albumName, albumArtist: search.albumArtist, albumYear: search.albumYear }
 };
 saveAutoSave(finalSave);
@@ -2910,10 +2768,7 @@ setState({
 stage: 'selectMode', mode: null, songs: [], songData: {}, albums: [], selectedAlbums: new Set(),
 selectedArtist: null, usedAlbums: [], excludedSongs: new Set(), pickedAlbum: null
 });
-setSorting({
-sortedIndices: [], j: 0, comparisons: 0, autoSkipped: 0, estimatedRemaining: 0,
-history: [], skippedPairs: new Set(), notificationShownFor: new Set(), pinnedTop: new Set(), pinnedBottom: new Set()
-});
+setSorting(blankSorting());
 setSearch({ artistName: '', albumName: '', albumArtist: '', albumYear: '', suggestions: [], page: 0, loading: false, loadingSongs: false, error: '' });
 setAutoSaves(loadAutoSaves());
 };
@@ -3005,10 +2860,14 @@ setShowTierlistExport(false);
 };
 
 const activeSongCount = state.songs.length - state.excludedSongs.size;
-const totalComparisons = activeSongCount > 0 ? (activeSongCount * (activeSongCount - 1)) / 2 : 0;
-const progress = totalComparisons > 0 ? ((sorting.comparisons + sorting.autoSkipped) / totalComparisons) * 100 : 0;
+// Never goes down (the sort engine keeps the highest value reached)
+const progress = sorting.maxProgress || 0;
+const picksLeft = sortPicksLeft(sorting);
+const currentPair = sortPair(sorting);
 const itemsPerPage = 10;
 const paginatedSuggestions = search.suggestions.slice(search.page * itemsPerPage, (search.page + 1) * itemsPerPage);
+const suggestionLoadId = (item) => item.type === 'artist' ? 'artist:' + item.artistId : 'album:' + item.collectionId;
+const loadingCardShown = search.loadingSongs && paginatedSuggestions.some(item => suggestionLoadId(item) === search.loadingId);
 
 return (
 <div className="min-h-screen bg-black relative overflow-hidden">
@@ -3024,11 +2883,12 @@ return (
 {state.stage === 'selectMode' && (
 <button
 onClick={() => setShowUrlImport(true)}
-title="Import URL"
+title="Import from Bandcamp"
 className="px-3 sm:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2"
 >
 <Link className="w-5 h-5" />
-<span className="hidden sm:inline">Import URL</span>
+<span className="sm:hidden">Bandcamp</span>
+<span className="hidden sm:inline">Import from Bandcamp</span>
 </button>
 )}
 {(state.stage === 'selectMode' || state.stage === 'sorting') && (
@@ -3064,7 +2924,7 @@ className="px-3 sm:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg
 <>
 <div className="grid md:grid-cols-2 gap-6 mb-8">
 <div className="md:col-span-2 mb-2">
-<p className="text-sm font-medium text-white/50 uppercase tracking-wider">Choose a mode</p>
+<p className="text-xs font-semibold uppercase tracking-wider text-white/50 uppercase tracking-wider">Choose a mode</p>
 </div>
 <button
 onClick={() => {
@@ -3077,7 +2937,7 @@ className="group bg-white/5 hover:bg-white/10 backdrop-blur-2xl rounded-3xl p-12
 >
 <div className="flex flex-col items-center gap-6">
 <Music className="w-24 h-24 text-white group-hover:scale-110 transition-transform" />
-<h2 className="text-3xl font-bold text-white">Rank Artist</h2>
+<h2 className="text-3xl font-bold text-white uppercase tracking-wide">Rank Artist</h2>
 <p className="text-gray-300 text-lg text-center">
 Compare all songs from your favourite artist
 </p>
@@ -3095,7 +2955,7 @@ className="group bg-white/5 hover:bg-white/10 backdrop-blur-2xl rounded-3xl p-12
 >
 <div className="flex flex-col items-center gap-6">
 <Album className="w-24 h-24 text-white group-hover:scale-110 transition-transform" />
-<h2 className="text-3xl font-bold text-white">Rank Album</h2>
+<h2 className="text-3xl font-bold text-white uppercase tracking-wide">Rank Album</h2>
 <p className="text-gray-300 text-lg text-center">
 Compare all tracks from a specific album
 </p>
@@ -3132,7 +2992,7 @@ className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bor
 onClick={() => setAutoSaveCollapsed(c => !c)}
 className="w-full flex items-center justify-between p-6 hover:bg-white/5 transition-colors"
 >
-<h3 className="text-sm font-medium text-white/50 flex items-center gap-2">
+<h3 className="text-xs font-semibold uppercase tracking-wider text-white/50 flex items-center gap-2">
 <Clock className="w-4 h-4" />
 Continue a recent ranking
 <span className="font-normal text-white/30">({autoSaves.length})</span>
@@ -3160,7 +3020,7 @@ style={{ transform: autoSaveCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
 <div className="bg-blue-500/20 border border-blue-500/50 rounded-lg px-4 py-3 mb-4">
 <p className="text-blue-200 text-sm flex items-start gap-2">
 <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-<span>Sessions are auto-saved every 5 comparisons. For extra safety, use Save Progress to export a JSON file.</span>
+<span>Sessions are saved in your browser after every pick. For extra safety, use Save Progress to export a JSON file.</span>
 </p>
 </div>
 <div className="space-y-3">
@@ -3190,10 +3050,10 @@ return artist;
 )}
 </div>
 <p className="text-gray-300 text-sm mt-1">
-{autosave.sorting.comparisons} comparisons • {autosave.state.songs?.length || 0} songs
+{autosave.state.stage === 'sorting' && autosave.sorting.algo ? `${Math.floor(autosave.sorting.maxProgress || 0)}% • ` : ''}{autosave.sorting.comparisons} pick{autosave.sorting.comparisons !== 1 ? 's' : ''} • {autosave.state.songs?.length || 0} songs
 </p>
 <p className="text-gray-400 text-xs mt-1">
-{new Date(autosave.timestamp).toLocaleString()}
+{new Date(autosave.timestamp).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
 </p>
 </div>
 <div className="flex gap-2">
@@ -3225,7 +3085,7 @@ className="px-3 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 rounded-lg"
 onClick={() => setRymCollapsed(c => { localStorage.setItem('ranker_recommended_collapsed', String(!c)); return !c; })}
 className="w-full flex items-center justify-between p-6 hover:bg-white/5 transition-colors"
 >
-<h3 className="text-sm font-medium text-white/50 flex items-center gap-2">
+<h3 className="text-xs font-semibold uppercase tracking-wider text-white/50 flex items-center gap-2">
 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.48 3.5a.56.56 0 011.04 0l2.13 5.11 5.52.44c.5.04.7.66.32.99l-4.2 3.6 1.28 5.39a.56.56 0 01-.84.61L12 16.73l-4.73 2.9a.56.56 0 01-.84-.6l1.28-5.4-4.2-3.6a.56.56 0 01.32-.99l5.52-.44 2.13-5.11z" /></svg>
 Recommended from your RYM ratings
 <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-300/30 text-amber-300/80">Experimental</span>
@@ -3373,7 +3233,7 @@ setShowAlbumSearch(true);
 }} className="p-2 hover:bg-white/10 rounded-lg transition-colors">
 <ArrowLeft className="w-6 h-6 text-white" />
 </button>
-<h2 className="text-2xl font-bold text-white">
+<h2 className="text-2xl font-bold text-white uppercase tracking-wide">
 Search for {state.mode === 'artist' ? 'an artist' : 'an album'}
 </h2>
 </div>
@@ -3391,9 +3251,9 @@ placeholder="The Beatles, Taylor Swift..."
 className="flex-1 px-6 py-4 bg-white/10 border border-white/20 rounded-xl text-white text-lg placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
 disabled={search.loading}
 />
-<button onClick={searchArtistOrAlbum} disabled={search.loading} className="px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center gap-3">
+<button onClick={searchArtistOrAlbum} disabled={search.loading} className="px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-3">
 {search.loading ? <Loader2 className="w-6 h-6" /> : <Search className="w-6 h-6" />}
-{search.loading ? 'Searching...' : 'Search'}
+{search.loading ? 'Searching…' : 'Search'}
 </button>
 </div>
 </div>
@@ -3415,9 +3275,9 @@ disabled={search.loading}
 <label className="block text-sm font-medium text-white/50 mb-3">Year (optional)</label>
 <input type="text" value={search.albumYear} onChange={(e) => setSearch(s => ({ ...s, albumYear: e.target.value }))} onKeyPress={(e) => e.key === 'Enter' && searchArtistOrAlbum()} placeholder="1969..." className="w-full px-6 py-4 bg-white/10 border border-white/20 rounded-xl text-white text-lg placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
 </div>
-<button onClick={searchArtistOrAlbum} disabled={search.loading} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center justify-center gap-3">
+<button onClick={searchArtistOrAlbum} disabled={search.loading} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-3">
 {search.loading ? <Loader2 className="w-6 h-6" /> : <Search className="w-6 h-6" />}
-{search.loading ? 'Searching...' : 'Search'}
+{search.loading ? 'Searching…' : 'Search'}
 </button>
 </>
 ) : null}
@@ -3432,13 +3292,14 @@ disabled={search.loading}
 
 {search.suggestions.length > 0 && (
 <div className="space-y-4 mt-8">
-<h3 className="text-sm font-medium text-white/50">Select {state.mode === 'artist' ? 'an artist' : 'an album'}:</h3>
+<h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Select {state.mode === 'artist' ? 'an artist' : 'an album'}:</h3>
 <div className="space-y-3">
 {paginatedSuggestions.map((item) => (
 <button
 key={item.type === 'artist' ? item.artistId : item.collectionId}
 onClick={() => item.type === 'artist' ? selectArtistForAlbums(item) : selectSingleAlbum(item)}
-className="w-full bg-white/10 hover:bg-white/20 rounded-xl p-5 text-left transition-all border border-white/20"
+disabled={search.loadingSongs}
+className="w-full bg-white/10 hover:bg-white/20 disabled:cursor-default rounded-xl p-5 text-left transition-all border border-white/20"
 >
 <div className="flex items-center justify-between gap-4">
 <div className="flex items-center gap-4 flex-1">
@@ -3451,7 +3312,7 @@ className="w-full bg-white/10 hover:bg-white/20 rounded-xl p-5 text-left transit
 </>)}
 </div>
 </div>
-<ChevronRight className="w-7 h-7 text-gray-300" />
+{search.loadingSongs && search.loadingId === suggestionLoadId(item) ? <Loader2 className="w-7 h-7 text-white" /> : <ChevronRight className="w-7 h-7 text-gray-300" />}
 </div>
 </button>
 ))}
@@ -3466,12 +3327,7 @@ className="w-full bg-white/10 hover:bg-white/20 rounded-xl p-5 text-left transit
 </div>
 )}
 
-{search.loadingSongs && (
-<div className="flex items-center justify-center gap-4 py-12">
-<Loader2 className="w-10 h-10 text-white" />
-<p className="text-white text-xl">Loading...</p>
-</div>
-)}
+{search.loadingSongs && search.loadingId !== 'start' && !loadingCardShown && <LoadingBlock label="Loading…" />}
 
 {/* Album mode — bottom action area */}
 {state.mode === 'album' && (state.pickedAlbum || rankingTabs.filter(t => t.ready).length > 0) && (
@@ -3522,8 +3378,8 @@ Add Another Album
 )}
 {/* Start Ranking */}
 {rankingTabs.filter(t => t.ready).length > 0 ? (
-<button onClick={startRankingFromAlbumTabs} disabled={search.loadingSongs} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center justify-center gap-3">
-{search.loadingSongs ? <><Loader2 className="w-6 h-6 animate-spin" />Loading...</> : <><ChevronRight className="w-6 h-6" />Start Ranking{rankingTabs.filter(t=>t.ready).length > 1 ? ` (${rankingTabs.filter(t=>t.ready).length} albums)` : ''}</>}
+<button onClick={startRankingFromAlbumTabs} disabled={search.loadingSongs} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-3">
+{search.loadingSongs ? <><Loader2 className="w-6 h-6" />Loading songs…</> : <><ChevronRight className="w-6 h-6" />Start Ranking{rankingTabs.filter(t=>t.ready).length > 1 ? ` (${rankingTabs.filter(t=>t.ready).length} albums)` : ''}</>}
 </button>
 ) : state.pickedAlbum ? (
 <button onClick={startSingleAlbumRanking} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold flex items-center justify-center gap-3">
@@ -3537,8 +3393,8 @@ Start Ranking
 {/* Artist mode start button — only visible from search when returning after album picks */}
 {state.mode === 'artist' && rankingTabs.length > 1 && rankingTabs.filter(t => t.artist && t.selectedAlbums?.size > 0).length > 0 && (
 <div className="mt-8 pt-6 border-t border-white/10">
-<button onClick={startRankingFromArtistTabs} disabled={search.loadingSongs} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center justify-center gap-3">
-{search.loadingSongs ? <><Loader2 className="w-6 h-6 animate-spin" />Loading...</> : <><ChevronRight className="w-6 h-6" />Start Ranking ({rankingTabs.filter(t=>t.artist && t.selectedAlbums?.size > 0).length} artists)</>}
+<button onClick={startRankingFromArtistTabs} disabled={search.loadingSongs} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-3">
+{search.loadingSongs ? <><Loader2 className="w-6 h-6" />Loading songs…</> : <><ChevronRight className="w-6 h-6" />Start Ranking ({rankingTabs.filter(t=>t.artist && t.selectedAlbums?.size > 0).length} artists)</>}
 </button>
 </div>
 )}
@@ -3605,20 +3461,33 @@ setState(s => ({ ...s, stage: 'search' }));
 <ArrowLeft className="w-6 h-6 text-white" />
 </button>
 <div className="flex-1">
-<h2 className="text-2xl font-bold text-white">Select Albums</h2>
+<h2 className="text-2xl font-bold text-white uppercase tracking-wide">Select Albums</h2>
 <p className="text-gray-300 text-sm mt-1">Choose which albums to include</p>
 </div>
 </div>
 
-<div className="flex gap-3 mb-4">
-<button onClick={() => { const ids = new Set(state.albums.map(a => a.collectionId)); setState(s => ({ ...s, selectedAlbums: ids })); setRankingTabs(tabs => tabs.map(t => t.id === activeTabId ? { ...t, selectedAlbums: ids } : t)); }} className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20">Select All</button>
+<div className="flex flex-wrap items-center gap-3 mb-4">
+<button onClick={() => { const ids = new Set([...state.selectedAlbums, ...pickerAlbums.map(a => a.collectionId)]); setState(s => ({ ...s, selectedAlbums: ids })); setRankingTabs(tabs => tabs.map(t => t.id === activeTabId ? { ...t, selectedAlbums: ids } : t)); }} className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20">Select All</button>
 <button onClick={() => { setState(s => ({ ...s, selectedAlbums: new Set() })); setRankingTabs(tabs => tabs.map(t => t.id === activeTabId ? { ...t, selectedAlbums: new Set() } : t)); }} className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20">Deselect All</button>
+{!state.albums.some(a => a.source === 'bandcamp') && (
+<button
+onClick={toggleShowAllReleases}
+role="switch"
+aria-checked={showAllReleases}
+className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20"
+>
+<span className={`relative inline-block w-7 h-4 rounded-full transition-colors flex-shrink-0 ${showAllReleases ? 'bg-white' : 'bg-white/25'}`}>
+<span className={`absolute top-0.5 w-3 h-3 rounded-full transition-all ${showAllReleases ? 'left-3.5 bg-black' : 'left-0.5 bg-white'}`} />
+</span>
+Show singles, EPs and other editions{!showAllReleases && state.albums.length > pickerAlbums.length ? ` (${state.albums.length - pickerAlbums.length})` : ''}
+</button>
+)}
 <div className="flex-1" />
 <span className="text-gray-300 py-2">{state.selectedAlbums.size} selected</span>
 </div>
 
 <div className="grid grid-cols-2 md:grid-cols-3 gap-4 max-h-[500px] overflow-y-auto pr-2">
-{state.albums.map((album) => (
+{pickerAlbums.map((album) => (
 <button
 key={album.collectionId}
 onClick={() => {
@@ -3631,6 +3500,7 @@ className={`p-4 rounded-xl transition-all border-2 ${state.selectedAlbums.has(al
 >
 <img src={album.artworkUrl100} alt={album.collectionName} className="w-full aspect-square rounded-lg mb-3" />
 <p className="text-white font-medium text-sm text-center line-clamp-2">{album.collectionName}</p>
+{album.source !== 'bandcamp' && <p className="text-gray-400 text-xs text-center mt-1">{releaseLabel(album)}</p>}
 {rymPickerRatings.has(album.collectionId) && (
 <p className="text-amber-300/80 text-xs text-center mt-1">Rated {rymStars(rymPickerRatings.get(album.collectionId))} on RYM</p>
 )}
@@ -3656,18 +3526,18 @@ Add Another Artist
 <button
 onClick={() => startRankingFromArtistTabs(state.selectedAlbums)}
 disabled={search.loadingSongs || (state.selectedAlbums.size === 0 && rankingTabs.filter(t => t.id !== activeTabId && t.selectedAlbums?.size > 0).length === 0)}
-className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center justify-center gap-3">
+className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-3">
 {(() => {
 const otherReady = rankingTabs.filter(t => t.id !== activeTabId && t.selectedAlbums?.size > 0).length;
 const totalReady = otherReady + (state.selectedAlbums.size > 0 ? 1 : 0);
 return search.loadingSongs
-? <><Loader2 className="w-6 h-6" />Loading Songs...</>
+? <><Loader2 className="w-6 h-6" />Loading songs…</>
 : <><ChevronRight className="w-6 h-6" />Start Ranking All{totalReady > 0 ? ` (${totalReady} artist${totalReady !== 1 ? 's' : ''})` : ''}</>;
 })()}
 </button>
 ) : (
-<button onClick={proceedWithSelectedAlbums} disabled={search.loadingSongs || state.selectedAlbums.size === 0} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center justify-center gap-3">
-{search.loadingSongs ? <><Loader2 className="w-6 h-6" />Loading Songs...</> : <>Start Ranking {state.selectedAlbums.size} album{state.selectedAlbums.size !== 1 ? 's' : ''}<ChevronRight className="w-6 h-6" /></>}
+<button onClick={proceedWithSelectedAlbums} disabled={search.loadingSongs || state.selectedAlbums.size === 0} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-3">
+{search.loadingSongs ? <><Loader2 className="w-6 h-6" />Loading songs…</> : <>Start Ranking {state.selectedAlbums.size} album{state.selectedAlbums.size !== 1 ? 's' : ''}<ChevronRight className="w-6 h-6" /></>}
 </button>
 )}
 </div>
@@ -3675,15 +3545,15 @@ return search.loadingSongs
 </div>
 )}
 
-{state.stage === 'sorting' && state.songs.length > 0 && sorting.sortedIndices.length > sorting.j + 1 && (
+{state.stage === 'sorting' && state.songs.length > 0 && currentPair && (
 <div className="space-y-6 mt-8">
-<div className="bg-white/5 backdrop-blur-2xl rounded-2xl p-6 shadow-2xl border border-white/10">
-<div className="flex justify-between items-center mb-3">
+<div className="bg-white/5 backdrop-blur-2xl rounded-2xl p-4 sm:p-6 shadow-2xl border border-white/10">
+<div className="flex flex-wrap justify-between items-center gap-x-4 gap-y-1 mb-3">
 <span className="text-white font-medium text-lg">
 Ranking {getRankingTitle()}
 </span>
 <span className="text-gray-300">
-{sorting.comparisons} / {Math.max(sorting.comparisons + 1, sorting.estimatedRemaining)} comparisons
+{Math.floor(progress)}% · about {picksLeft.toLocaleString()} pick{picksLeft !== 1 ? 's' : ''} left
 </span>
 </div>
 <div className="w-full bg-white/20 rounded-full h-3 overflow-hidden">
@@ -3696,43 +3566,44 @@ background: `linear-gradient(to right, ${bgColors[0]}, ${bgColors[1]})`
 />
 </div>
 <p className="text-gray-300 text-sm mt-2">
-{activeSongCount} songs • {sorting.autoSkipped} auto-skipped
+{activeSongCount} songs • {sorting.comparisons.toLocaleString()} pick{sorting.comparisons !== 1 ? 's' : ''} made{sorting.autoSkipped > 0 ? ` • ${sorting.autoSkipped.toLocaleString()} worked out from earlier picks` : ''}
 </p>
 </div>
 
-<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-10 shadow-2xl border border-white/10">
-<h2 className="text-sm font-medium text-white/50 text-center mb-10">
+<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-5 sm:p-10 shadow-2xl border border-white/10">
+<h2 className="text-xs font-semibold uppercase tracking-wider text-white/50 text-center mb-5 sm:mb-10">
 Pick your favourite
 </h2>
 
-<div className="grid md:grid-cols-2 gap-6 mb-6">
-<button
-onClick={() => handlePreference('song1')}
-onContextMenu={(e) => handleRightClick(e, sorting.j)}
-className="w-full bg-white/10 hover:bg-white/20 rounded-2xl p-10 transition-all duration-300 transform hover:scale-105 shadow-xl border border-white/20"
+<div className="grid md:grid-cols-2 gap-4 sm:gap-6 mb-6">
+{currentPair.map((songIdx) => {
+const song = state.songData[songIdx];
+return (
+<div
+key={songIdx}
+className="relative rounded-2xl shadow-xl transition-transform duration-300 hover:scale-105"
+onContextMenu={(e) => handleRightClick(e, songIdx)}
 >
-<div className="flex flex-col items-center gap-5">
-{state.songData[sorting.sortedIndices[sorting.j]]?.artwork ? (
-<img
-src={state.songData[sorting.sortedIndices[sorting.j]].artwork}
-alt=""
-className="w-32 h-32 rounded-lg"
+<button
+onClick={() => handlePreference(songIdx)}
+aria-label={`Pick ${state.songs[songIdx]}`}
+className="absolute inset-0 w-full h-full bg-white/10 hover:bg-white/20 rounded-2xl border border-white/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
 />
+<div className="relative flex flex-col items-center gap-3 sm:gap-5 p-5 sm:p-10 pointer-events-none">
+{song?.artwork ? (
+<img src={song.artwork} alt="" className="w-24 h-24 sm:w-32 sm:h-32 rounded-lg" />
 ) : (
-<Music className="w-20 h-20 text-white" />
+<Music className="w-16 h-16 sm:w-20 sm:h-20 text-white" />
 )}
-<p className="text-white text-2xl font-semibold text-center">
-{state.songs[sorting.sortedIndices[sorting.j]]}
+<p className="text-white text-xl sm:text-2xl font-semibold text-center">
+{state.songs[songIdx]}
 </p>
-{state.songData[sorting.sortedIndices[sorting.j]]?.previewUrl && (
+{song?.previewUrl && (
 <button
-onClick={(e) => {
-e.stopPropagation();
-toggleAudio(sorting.j);
-}}
-className="px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-lg flex items-center gap-2 transition-colors"
+onClick={() => toggleAudio(songIdx)}
+className="pointer-events-auto px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-lg flex items-center gap-2 transition-colors"
 >
-{playingAudio.index === sorting.j ? (
+{playingAudio.index === songIdx ? (
 <>
 <Pause className="w-5 h-5" />
 Pause
@@ -3745,52 +3616,11 @@ Preview
 )}
 </button>
 )}
-<ChevronRight className="w-7 h-7 text-white/70 group-hover:text-white" />
+<ChevronRight className="w-7 h-7 text-white/70" />
 </div>
-</button>
-
-<button
-onClick={() => handlePreference('song2')}
-onContextMenu={(e) => handleRightClick(e, sorting.j + 1)}
-className="w-full bg-white/10 hover:bg-white/20 rounded-2xl p-10 transition-all duration-300 transform hover:scale-105 shadow-xl border border-white/20"
->
-<div className="flex flex-col items-center gap-5">
-{state.songData[sorting.sortedIndices[sorting.j + 1]]?.artwork ? (
-<img
-src={state.songData[sorting.sortedIndices[sorting.j + 1]].artwork}
-alt=""
-className="w-32 h-32 rounded-lg"
-/>
-) : (
-<Music className="w-20 h-20 text-white" />
-)}
-<p className="text-white text-2xl font-semibold text-center">
-{state.songs[sorting.sortedIndices[sorting.j + 1]]}
-</p>
-{state.songData[sorting.sortedIndices[sorting.j + 1]]?.previewUrl && (
-<button
-onClick={(e) => {
-e.stopPropagation();
-toggleAudio(sorting.j + 1);
-}}
-className="px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-lg flex items-center gap-2 transition-colors"
->
-{playingAudio.index === sorting.j + 1 ? (
-<>
-<Pause className="w-5 h-5" />
-Pause
-</>
-) : (
-<>
-<Play className="w-5 h-5" />
-Preview
-</>
-)}
-</button>
-)}
-<ChevronRight className="w-7 h-7 text-white/70 group-hover:text-white" />
 </div>
-</button>
+);
+})}
 </div>
 
 <div className="flex gap-3">
@@ -3825,14 +3655,17 @@ View Current Rankings
 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
 <div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-2xl w-full border border-white/20 shadow-2xl max-h-[80vh] overflow-hidden flex flex-col">
 <div className="flex items-center justify-between mb-6">
-<h3 className="text-sm font-medium text-white/50">In progress</h3>
+<h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">In progress</h3>
 <button onClick={() => setShowProgress(false)} className="p-2 hover:bg-white/10 rounded-lg">
 <X className="w-6 h-6 text-white" />
 </button>
 </div>
-<p className="text-gray-300 mb-4">This is your ranking so far. Keep picking to finish it.</p>
+<p className="text-gray-300 mb-4">
+This is your ranking so far. Keep picking to finish it.
+{(() => { const waiting = sorting.pending.length + (sorting.current != null ? 1 : 0); return waiting > 0 ? ` ${waiting} song${waiting !== 1 ? 's' : ''} still to be placed.` : ''; })()}
+</p>
 <div className="space-y-2 overflow-y-auto pr-2 flex-1">
-{sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx)).map((songIdx, rank) => (
+{rankedSoFar(sorting).filter(idx => !state.excludedSongs.has(idx)).map((songIdx, rank) => (
 <div
 key={rank}
 className="bg-white/10 rounded-lg p-4 flex items-center gap-4 border border-white/10"
@@ -3857,7 +3690,7 @@ Continue Ranking
 {state.stage === 'results' && (
 <div className="space-y-6 mt-8">
 <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-10 shadow-2xl border border-white/10">
-<h2 className="text-sm font-medium text-white/50 text-center mb-3">Ranking complete</h2>
+<h2 className="text-xs font-semibold uppercase tracking-wider text-white/50 text-center mb-3">Ranking complete</h2>
 <p className="text-gray-300 text-center mb-8 text-lg">
 {getRankingTitle()} • {activeSongCount} songs
 </p>
@@ -3939,7 +3772,7 @@ className="w-16 h-16 rounded-lg"
 )}
 
 <div className="flex flex-col gap-3">
-<p className="text-sm font-medium text-white/50 text-center">Export your ranking</p>
+<p className="text-xs font-semibold uppercase tracking-wider text-white/50 text-center">Export your ranking</p>
 <div className="grid grid-cols-4 gap-3">
 <button
 onClick={exportToPDF}
@@ -4015,7 +3848,7 @@ Add Another Album
 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
 <div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-md w-full border border-white/20 shadow-2xl">
 <div className="flex items-center justify-between mb-6">
-<h3 className="text-2xl font-bold text-white">Import from URL</h3>
+<h3 className="text-2xl font-bold text-white uppercase tracking-wide">Import from Bandcamp</h3>
 <button
 onClick={() => {
 setShowUrlImport(false);
@@ -4029,7 +3862,7 @@ className="p-2 hover:bg-white/10 rounded-lg"
 </div>
 
 <p className="text-gray-300 mb-4">
-Paste a Bandcamp artist or album link.
+Paste a Bandcamp artist or album link to rank music that isn't on Apple Music. Other services can't be imported; search for those artists and albums instead.
 </p>
 
 <input
@@ -4092,10 +3925,10 @@ onMoveBottom={notification.type === 'trending-down' ? () => moveToBottom(notific
 <ContextMenu
 x={contextMenu.x}
 y={contextMenu.y}
-onBest={() => markAsBest(sorting.sortedIndices[contextMenu.songIndex])}
-onWorst={() => markAsWorst(sorting.sortedIndices[contextMenu.songIndex])}
+onBest={() => markAsBest(contextMenu.songIdx)}
+onWorst={() => markAsWorst(contextMenu.songIdx)}
 onExclude={() => {
-const songIdx = sorting.sortedIndices[contextMenu.songIndex];
+const songIdx = contextMenu.songIdx;
 setContextMenu(null);
 excludeSong(songIdx);
 }}
@@ -4140,7 +3973,7 @@ onclick="if(event.target===this){this.classList.add('hidden');document.body.styl
 <div class="rounded-3xl p-6 shadow-2xl"
 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
 <div class="flex items-center justify-between mb-4">
-<h3 class="text-2xl font-bold text-white">Help</h3>
+<h3 class="text-2xl font-bold text-white uppercase tracking-wide">Help</h3>
 <button
 onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
 class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
@@ -4179,7 +4012,7 @@ How it works
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="It's a merge sort that remembers your answers. If you've said A beats B and B beats C, it already knows A beats C and won't ask. The longer the list, the more picks that saves.">It's a merge sort that remembers your answers. If you've said A beats B and B beats C, it already knows A beats C and won't ask. The longer the list, the more picks that saves.</p><p data-help-text="Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.">Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.</p>
+    <p data-help-text="Songs join your ranking one at a time. Each new song is compared with the song in the middle of where it could go, which halves the options with every pick, so a song finds its place in a handful of picks. 100 songs take about 550 picks, not the 4,950 of every possible pair. Answers you've already given are never asked again.">Songs join your ranking one at a time. Each new song is compared with the song in the middle of where it could go, which halves the options with every pick, so a song finds its place in a handful of picks. 100 songs take about 550 picks, not the 4,950 of every possible pair. Answers you've already given are never asked again.</p><p data-help-text="Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.">Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.</p>
 </div>
 </div>
 <div data-help-section="modes" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4191,7 +4024,7 @@ Choosing what to rank
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking."><strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking.</p><p data-help-text="<strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist."><strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist.</p><p data-help-text="<strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together."><strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together.</p><p data-help-text="<strong>Import URL:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music."><strong>Import URL:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music.</p>
+    <p data-help-text="<strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking. Only full albums are listed at first, with deluxe and other editions merged into one; turn on Show singles, EPs and other editions to see everything. Different versions of a song (remasters, live takes) count as one song."><strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking. Only full albums are listed at first, with deluxe and other editions merged into one; turn on Show singles, EPs and other editions to see everything. Different versions of a song (remasters, live takes) count as one song.</p><p data-help-text="<strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist."><strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist.</p><p data-help-text="<strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together."><strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together.</p><p data-help-text="<strong>Import from Bandcamp:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music. Links from other services can't be imported."><strong>Import from Bandcamp:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music. Links from other services can't be imported.</p>
 </div>
 </div>
 <div data-help-section="controls" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4203,7 +4036,7 @@ While ranking
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Pick:</strong> click the song you prefer."><strong>Pick:</strong> click the song you prefer.</p><p data-help-text="<strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one."><strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one.</p><p data-help-text="<strong>Undo:</strong> takes back your last pick. You can undo more than once."><strong>Undo:</strong> takes back your last pick. You can undo more than once.</p><p data-help-text="<strong>Skip:</strong> can't decide? Skip it. Ranker tries to work it out from your other picks, and if it can't, it asks again later."><strong>Skip:</strong> can't decide? Skip it. Ranker tries to work it out from your other picks, and if it can't, it asks again later.</p><p data-help-text="<strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking."><strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking.</p><p data-help-text="<strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you."><strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you.</p><p data-help-text="<strong>View Current Rankings:</strong> shows the order so far without finishing."><strong>View Current Rankings:</strong> shows the order so far without finishing.</p>
+    <p data-help-text="<strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo."><strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo.</p><p data-help-text="<strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one."><strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one.</p><p data-help-text="<strong>Undo:</strong> takes back your last pick. You can undo more than once."><strong>Undo:</strong> takes back your last pick. You can undo more than once.</p><p data-help-text="<strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie."><strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie.</p><p data-help-text="<strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking."><strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking.</p><p data-help-text="<strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you."><strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you.</p><p data-help-text="<strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it."><strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it.</p>
 </div>
 </div>
 <div data-help-section="results" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4227,7 +4060,7 @@ Saving and exporting
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Auto-save:</strong> your progress is saved in your browser every 5 picks, so closing the tab doesn't lose anything."><strong>Auto-save:</strong> your progress is saved in your browser every 5 picks, so closing the tab doesn't lose anything.</p><p data-help-text="<strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device."><strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device.</p><p data-help-text="<strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere."><strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere.</p><p data-help-text="<strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched."><strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched.</p>
+    <p data-help-text="<strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything."><strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything.</p><p data-help-text="<strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device."><strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device.</p><p data-help-text="<strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere."><strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere.</p><p data-help-text="<strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched."><strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched.</p>
 </div>
 </div>
 </div>
@@ -4239,6 +4072,7 @@ Saving and exporting
 <style>
 .help-section { transition: max-height 0.3s ease, opacity 0.3s ease; overflow: hidden; }
 .help-section-header { cursor: pointer; user-select: none; }
+.help-section-title { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.875rem; }
 .help-section-header:hover { opacity: 0.85; }
 .help-search-highlight { background: rgba(255,255,255,0.18); border-radius: 2px; }
 .help-section.hidden-section { display: none; }
@@ -4303,6 +4137,14 @@ el.innerHTML = raw.replace(re, '<mark class="help-search-highlight">$1</mark>');
 document.addEventListener('DOMContentLoaded', function() {
 initHelp('helpModal', 'helpSearch');
 });
+  // Esc closes help
+  document.addEventListener('keydown', function(e) {
+    var modal = document.getElementById('helpModal');
+    if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+      modal.classList.add('hidden');
+      document.body.style.overflow = 'auto';
+    }
+  });
 // Also init when modal is opened (in case DOMContentLoaded already fired)
 var _orig = window.openHelp;
 window.openHelpInit = function(modalId, searchId){ initHelp(modalId, searchId); };

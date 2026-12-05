@@ -107,13 +107,13 @@
         }
 
         .dropdown-selected {
-            background: linear-gradient(90deg, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.9) 100%);
-            color: #000000 !important;
+            background: rgba(255, 255, 255, 0.16);
+            color: #ffffff !important;
         }
 
         .dropdown-not-selected {
-            background: rgba(255, 255, 255, 0.5);
-            color: #6b7280 !important;
+            background: transparent;
+            color: rgba(255, 255, 255, 0.75) !important;
         }
 
         .horizontal-scroll {
@@ -168,6 +168,7 @@
         // Constants
         const MAX_GUESSES = 6;
         const MAX_PINNED = 8;
+        const CURRENT_GAME_KEY = 'guesser_current_game';
         const MAX_RECENT = 6;
         const ITEMS_PER_PAGE = 10;
 
@@ -196,9 +197,10 @@
             </svg>
         );
 
-        const Loader2 = ({ className }) => (
-            <svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+        // Loading spinner, the same on every page. A button that starts a load shows it in place of its icon.
+        const Loader2 = ({ className = '' }) => (
+            <svg className={className + " animate-spin"} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeWidth={2} d="M21 12a9 9 0 1 1-6.219-8.56" />
             </svg>
         );
 
@@ -304,6 +306,69 @@
         };
         // ── end RYM import ───────────────────────────────────────────────────────────
 
+        // ── Catalogue cleanup ── shared by ranker.html and guesser.html; keep the copies identical ──
+        // Apple calls every release an "Album", singles included, so what counts as a real album is worked out
+        // from the title and track count. Editions of one album (deluxe, expanded, clean and explicit copies...)
+        // count as one album, and versions of one song ("Airbag (Remastered)", live takes...) as one song.
+        const MIN_ALBUM_TRACKS = 6;
+        const catNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’‘`]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+        const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy)\b/i;
+        const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|mix|remix|instrumental|a ?cappella|acapella|demo|acoustic|explicit|clean|feat|ft|featuring|session|take)\b/i;
+        const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album)\b/i;
+        // Drops "(Deluxe Edition)", "[Remastered 2011]", " - Live" and the like when they only describe the version
+        const stripVersionTags = (title, words) => (title || '')
+            .replace(/\s*[(\[]([^)\]]*)[)\]]/g, (m, inner) => (words.test(inner) || /^with\s/i.test(inner) ? '' : m))
+            .replace(/\s+-\s+([^-]+)$/, (m, inner) => (words.test(inner) ? '' : m))
+            .trim();
+        const albumCore = (name) => stripVersionTags((name || '').replace(/ - (single|ep)$/i, ''), EDITION_WORDS)
+            .replace(/\s+(deluxe( edition| version)?|expanded edition|special edition|platinum edition|anniversary edition|remastered)$/i, '');
+        // 'album', 'ep', 'single' or 'other' (remix packs, karaoke, instrumental versions...)
+        const releaseKind = (r) => {
+            const name = r.collectionName || '';
+            if (/ - single$/i.test(name)) return 'single';
+            if (/ - ep$/i.test(name)) return 'ep';
+            if ((r.trackCount || 0) < MIN_ALBUM_TRACKS) return (r.trackCount || 0) <= 3 ? 'single' : 'ep';
+            if (NOT_AN_ALBUM.test(name)) return 'other';
+            return 'album';
+        };
+        const releaseLabel = (r) => {
+            const year = r.releaseDate ? new Date(r.releaseDate).getFullYear() : '';
+            const kind = { single: 'Single', ep: 'EP', other: 'Other release' }[releaseKind(r)];
+            const tracks = r.trackCount ? `${r.trackCount} track${r.trackCount !== 1 ? 's' : ''}` : '';
+            return [kind, year, tracks].filter(Boolean).join(' · ');
+        };
+        // Which of two editions to keep: the plain title over "(Deluxe)" etc., explicit over clean, more tracks, then older
+        const betterEdition = (a, b) => {
+            const plain = (r) => (albumCore(r.collectionName) === (r.collectionName || '').trim() ? 0 : 1);
+            const cleaned = (r) => (r.collectionExplicitness === 'cleaned' ? 1 : 0);
+            return plain(a) - plain(b) || cleaned(a) - cleaned(b) || (b.trackCount || 0) - (a.trackCount || 0)
+                || new Date(a.releaseDate || 0) - new Date(b.releaseDate || 0);
+        };
+        // Real albums only, one per edition, in their original order
+        const cleanAlbums = (albums) => {
+            const best = new Map();
+            for (const r of albums) {
+                if (releaseKind(r) !== 'album') continue;
+                const k = catNorm(r.artistName) + '|' + catNorm(albumCore(r.collectionName));
+                if (!best.has(k) || betterEdition(r, best.get(k)) < 0) best.set(k, r);
+            }
+            const keep = new Set(best.values());
+            return albums.filter(r => keep.has(r));
+        };
+        // Real albums first, then EPs, singles and the rest; newest first within each
+        const sortReleases = (albums) => {
+            const order = { album: 0, ep: 1, single: 2, other: 3 };
+            return [...albums].sort((a, b) => order[releaseKind(a)] - order[releaseKind(b)] || new Date(b.releaseDate || 0) - new Date(a.releaseDate || 0));
+        };
+        // The same song whatever the version: "Airbag (Remastered)", "Airbag" and "Airbag - Live" share a key
+        const songKey = (name) => catNorm(stripVersionTags(name, VERSION_WORDS)) || catNorm(name);
+        // Which of two versions of a song to keep: the plain title, then the original (earliest) release
+        const betterVersion = (a, b) => {
+            const plain = (name) => (stripVersionTags(name, VERSION_WORDS) === (name || '').trim() ? 0 : 1);
+            return plain(a.name) - plain(b.name) || new Date(a.releaseDate || 0) - new Date(b.releaseDate || 0);
+        };
+        // ── end catalogue cleanup ────────────────────────────────────────────────────
+
         const extractDominantColor = async (imageUrl) => {
             return new Promise((resolve) => {
                 const img = new Image();
@@ -388,7 +453,7 @@
             return (
                 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white/10 backdrop-blur-2xl rounded-2xl p-6 max-w-md w-full border border-white/20">
-                        <h3 className="text-xl font-bold text-white mb-3">{title}</h3>
+                        <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">{title}</h3>
                         <p className="text-gray-300 mb-6">{message}</p>
                         <div className="flex gap-3">
                             <button
@@ -443,16 +508,33 @@
 
         // --- Main Guesser Component ---
         function GuesserMode() {
-            const [gameState, setGameState] = useState({
-                stage: 'recentGames',
-                selectedArtists: [],
-                selectedAlbums: [],
-                artistAlbums: {},
-                allSongs: [],
-                targetSong: null,
-                guesses: [],
-                gameOver: false,
-                won: false
+            // A game in progress is saved as you play and picked up again after a reload, so reloading
+            // can't be used to dodge a loss
+            const [gameState, setGameState] = useState(() => {
+                const blank = {
+                    stage: 'recentGames',
+                    selectedArtists: [],
+                    selectedAlbums: [],
+                    artistAlbums: {},
+                    allSongs: [],
+                    targetSong: null,
+                    guesses: [],
+                    gameOver: false,
+                    won: false
+                };
+                const saved = storage.get(CURRENT_GAME_KEY, null);
+                if (saved && saved.targetSong && Array.isArray(saved.allSongs) && saved.allSongs.length && Array.isArray(saved.guesses)) {
+                    return {
+                        ...blank,
+                        stage: 'playing',
+                        selectedArtists: saved.selectedArtists || [],
+                        selectedAlbums: saved.selectedAlbums || [],
+                        allSongs: saved.allSongs,
+                        targetSong: saved.targetSong,
+                        guesses: saved.guesses
+                    };
+                }
+                return blank;
             });
 
             const [searchState, setSearchState] = useState({
@@ -461,6 +543,7 @@
                 page: 0,
                 loading: false,
                 loadingSongs: false,
+                loadingId: null,
                 error: ''
             });
 
@@ -486,6 +569,10 @@
             const [rymCollapsed, setRymCollapsed] = useState(() => storage.get('guesser_recommended_collapsed', false));
             const dropdownRef = useRef(null);
             const colorCache = useRef({});
+            // Off by default: only full albums, one per edition. On: every single, EP, remix pack and edition.
+            const [showAllReleases, setShowAllReleases] = useState(() => storage.get('guesser_show_all_releases', false));
+            // Each album's songs, fetched once per visit, so replaying a setup doesn't download it all again
+            const trackCache = useRef(new Map());
 
             // Load stats from localStorage (memoized)
             const [stats, setStats] = useState(() => storage.get('guesser_stats', {
@@ -497,6 +584,21 @@
                 favoriteArtist: null,
                 artistCounts: {}
             }));
+
+            // Save the game in progress after every guess; forget it once it's over or left
+            useEffect(() => {
+                if (gameState.stage === 'playing' && gameState.targetSong && !gameState.gameOver) {
+                    storage.set(CURRENT_GAME_KEY, {
+                        selectedArtists: gameState.selectedArtists,
+                        selectedAlbums: gameState.selectedAlbums,
+                        allSongs: gameState.allSongs,
+                        targetSong: gameState.targetSong,
+                        guesses: gameState.guesses
+                    });
+                } else {
+                    try { localStorage.removeItem(CURRENT_GAME_KEY); } catch (_) { }
+                }
+            }, [gameState.stage, gameState.targetSong, gameState.guesses, gameState.gameOver]);
 
             // Load games once on mount
             const [initialLoad, setInitialLoad] = useState(true);
@@ -579,14 +681,22 @@
                 return () => { cancelled = true; };
             }, [gameState.stage, gameState.targetSong, gameState.guesses, gameState.gameOver, gameState.won, showAnswer, poolArtwork]);
 
-            // Filter songs based on current guess - optimized with useMemo
+            // Songs matching the current guess. Words have to match from their start ("zzzz" doesn't find
+            // "Bzzzz"), and the best match comes first: the exact title, then titles starting with what was
+            // typed, then titles with a word starting with it.
             const filteredSongs = useMemo(() => {
-                if (!currentGuess.trim() || gameState.stage !== 'playing') return [];
-
-                return gameState.allSongs.filter(song =>
-                    song.name.toLowerCase().includes(currentGuess.toLowerCase()) &&
-                    !gameState.guesses.find(g => g.song.name === song.name)
-                ).slice(0, 10);
+                const q = catNorm(currentGuess);
+                if (!q || gameState.stage !== 'playing') return [];
+                const scored = [];
+                for (const song of gameState.allSongs) {
+                    if (gameState.guesses.find(g => g.song.name === song.name)) continue;
+                    const n = catNorm(song.name);
+                    const core = songKey(song.name);
+                    const score = n === q || core === q ? 0 : n.startsWith(q) ? 1 : (' ' + n).includes(' ' + q) ? 2 : -1;
+                    if (score >= 0) scored.push({ song, score, n });
+                }
+                scored.sort((a, b) => a.score - b.score || a.n.length - b.n.length || a.n.localeCompare(b.n));
+                return scored.slice(0, 10).map(s => s.song);
             }, [currentGuess, gameState.allSongs, gameState.guesses, gameState.stage]);
 
             // Keyboard navigation for dropdown
@@ -734,7 +844,9 @@
             };
 
             const editGame = (game) => {
+                if (searchState.loadingSongs) return;
                 setEditingGame(game.id);
+                setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'albums', loadingId: 'edit:' + game.id, error: '' }));
 
                 // Fetch album data for each artist
                 const fetchArtistAlbums = async () => {
@@ -747,21 +859,7 @@
                             );
 
                             if (albumsData.results && albumsData.results.length > 1) {
-                                const artistAlbumsData = albumsData.results
-                                    .slice(1)
-                                    .filter(item => item.wrapperType === 'collection')
-                                    .sort((a, b) => {
-                                        const typeOrder = { 'Album': 0, 'EP': 1, 'Single': 2 };
-                                        const typeA = a.collectionType || 'Album';
-                                        const typeB = b.collectionType || 'Album';
-                                        const orderA = typeOrder[typeA] !== undefined ? typeOrder[typeA] : 3;
-                                        const orderB = typeOrder[typeB] !== undefined ? typeOrder[typeB] : 3;
-
-                                        if (orderA !== orderB) return orderA - orderB;
-                                        return new Date(b.releaseDate) - new Date(a.releaseDate);
-                                    });
-
-                                artistAlbumsMap[artist.artistId] = artistAlbumsData;
+                                artistAlbumsMap[artist.artistId] = sortReleases(albumsData.results.slice(1).filter(item => item.wrapperType === 'collection'));
                             }
                         } catch (err) {
                             console.error('Failed to fetch albums for artist:', artist.artistName);
@@ -777,6 +875,7 @@
                     }));
 
                     setSelectedArtistTab(-1); // Set to "All" tab
+                    setSearchState(s => ({ ...s, loadingSongs: false }));
                 };
 
                 fetchArtistAlbums();
@@ -788,7 +887,7 @@
                     selectedArtists: game.artists,
                     selectedAlbums: game.albums
                 }));
-                await loadGameConfig(game.artists, game.albums);
+                await loadGameConfig(game.artists, game.albums, 'game:' + game.id);
             };
 
             const searchArtist = async () => {
@@ -806,7 +905,7 @@
                     );
 
                     if (!searchData.results || searchData.results.length === 0) {
-                        setSearchState(s => ({ ...s, error: 'Artist not found. Try a different name.', loading: false }));
+                        setSearchState(s => ({ ...s, error: 'No artists found. Check the spelling or try a different name.', loading: false }));
                         return;
                     }
 
@@ -818,6 +917,11 @@
                             }
                             return acc;
                         }, []);
+
+                    if (artists.length === 0) {
+                        setSearchState(s => ({ ...s, error: 'No artists found. Check the spelling or try a different name.', loading: false }));
+                        return;
+                    }
 
                     setSearchState(s => ({ ...s, suggestions: artists, loading: false }));
                 } catch (err) {
@@ -832,7 +936,7 @@
                     return;
                 }
 
-                setSearchState(s => ({ ...s, loadingSongs: true, error: '' }));
+                setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'albums', loadingId: 'artist:' + artist.artistId, error: '' }));
 
                 try {
                     const albumsData = await jsonpRequest(
@@ -844,24 +948,10 @@
                         return;
                     }
 
-                    const artistAlbumsData = albumsData.results
-                        .slice(1)
-                        .filter(item => item.wrapperType === 'collection')
-                        .sort((a, b) => {
-                            // Sort by type: Albums first, then EPs, then Singles
-                            const typeOrder = { 'Album': 0, 'EP': 1, 'Single': 2 };
-                            const typeA = a.collectionType || 'Album';
-                            const typeB = b.collectionType || 'Album';
-                            const orderA = typeOrder[typeA] !== undefined ? typeOrder[typeA] : 3;
-                            const orderB = typeOrder[typeB] !== undefined ? typeOrder[typeB] : 3;
+                    const artistAlbumsData = sortReleases(albumsData.results.slice(1).filter(item => item.wrapperType === 'collection'));
 
-                            if (orderA !== orderB) return orderA - orderB;
-
-                            // Within same type, sort by release date (newest first)
-                            return new Date(b.releaseDate) - new Date(a.releaseDate);
-                        });
-
-                    const rymRated = rymRatingsFor(rym, artist.artistName, artistAlbumsData);
+                    // Match RYM ratings against the albums on show, so a rating picks the main edition
+                    const rymRated = rymRatingsFor(rym, artist.artistName, showAllReleases ? artistAlbumsData : cleanAlbums(artistAlbumsData));
                     setGameState(s => ({
                         ...s,
                         artistAlbums: { ...s.artistAlbums, [artist.artistId]: artistAlbumsData },
@@ -876,6 +966,18 @@
                 } catch (err) {
                     setSearchState(s => ({ ...s, error: 'Could not load the albums. Try again in a moment.', loadingSongs: false }));
                 }
+            };
+
+            // The albums listed for an artist: full albums only unless Show all releases is on, plus anything already picked
+            const visibleAlbums = (artistId) => {
+                const all = gameState.artistAlbums[artistId] || [];
+                if (showAllReleases) return all;
+                const keep = new Set(cleanAlbums(all));
+                return all.filter(a => keep.has(a) || gameState.selectedAlbums.some(s => s.collectionId === a.collectionId));
+            };
+
+            const toggleShowAllReleases = () => {
+                setShowAllReleases(v => { storage.set('guesser_show_all_releases', !v); return !v; });
             };
 
             const toggleAlbumSelection = (album) => {
@@ -896,9 +998,9 @@
             const selectAllAlbumsForTab = () => {
                 if (selectedArtistTab === -1) {
                     // Select all albums from all artists
-                    const allAlbums = [];
+                    const allAlbums = [...gameState.selectedAlbums];
                     gameState.selectedArtists.forEach(artist => {
-                        const albums = gameState.artistAlbums[artist.artistId] || [];
+                        const albums = visibleAlbums(artist.artistId);
                         albums.forEach(album => {
                             if (!allAlbums.find(a => a.collectionId === album.collectionId)) {
                                 allAlbums.push(album);
@@ -910,7 +1012,7 @@
                     // Select all albums for current artist
                     if (!gameState.selectedArtists[selectedArtistTab]) return;
                     const artist = gameState.selectedArtists[selectedArtistTab];
-                    const albums = gameState.artistAlbums[artist.artistId] || [];
+                    const albums = visibleAlbums(artist.artistId);
 
                     const newSelected = [...gameState.selectedAlbums];
                     albums.forEach(album => {
@@ -976,41 +1078,56 @@
                 setConfirmDialog({ isOpen: false, type: null, data: null });
             };
 
-            const loadGameConfig = async (artists, albums) => {
-                setSearchState(s => ({ ...s, loadingSongs: true, error: '' }));
-
-                try {
-                    const songs = [];
-                    const seenSongs = new Set();
-
-                    for (const album of albums) {
-                        const songsData = await jsonpRequest(
-                            `https://itunes.apple.com/lookup?id=${album.collectionId}&entity=song&limit=200`
-                        );
-
-                        if (songsData.results && songsData.results.length > 1) {
-                            const tracks = songsData.results
-                                .slice(1)
-                                .filter(item => item.wrapperType === 'track' && item.kind === 'song');
-
-                            for (const track of tracks) {
-                                const songKey = track.trackName.toLowerCase().trim();
-                                if (!seenSongs.has(songKey)) {
-                                    seenSongs.add(songKey);
-                                    songs.push({
-                                        name: track.trackName,
-                                        duration: track.trackTimeMillis,
-                                        trackNumber: track.trackNumber,
-                                        albumName: track.collectionName,
-                                        albumId: track.collectionId,
-                                        artistName: track.artistName,
-                                        releaseDate: track.releaseDate,
-                                        artwork: track.artworkUrl100
-                                    });
-                                }
-                            }
+            // The songs on each album, from the cache or from Apple, 10 albums per request
+            const fetchAlbumTracks = async (albums) => {
+                const cache = trackCache.current;
+                const missing = [...new Set(albums.map(a => a.collectionId))].filter(id => !cache.has(id));
+                const lookup = async (ids) => {
+                    const data = await jsonpRequest(`https://itunes.apple.com/lookup?id=${ids.join(',')}&entity=song&limit=200`);
+                    const byAlbum = new Map(ids.map(id => [id, []]));
+                    for (const t of data.results || []) {
+                        if (t.wrapperType === 'track' && t.kind === 'song' && byAlbum.has(t.collectionId)) byAlbum.get(t.collectionId).push(t);
+                    }
+                    return byAlbum;
+                };
+                for (let i = 0; i < missing.length; i += 10) {
+                    const byAlbum = await lookup(missing.slice(i, i + 10));
+                    for (const [id, tracks] of byAlbum) {
+                        // Apple occasionally leaves an album out of a batch: ask for that one on its own
+                        if (!tracks.length && missing.length > 1) {
+                            const single = await lookup([id]);
+                            cache.set(id, single.get(id));
+                        } else {
+                            cache.set(id, tracks);
                         }
                     }
+                }
+                return albums.map(a => cache.get(a.collectionId) || []);
+            };
+
+            const loadGameConfig = async (artists, albums, loadingId = null) => {
+                setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'songs', loadingCount: albums.length, loadingId, error: '' }));
+
+                try {
+                    // One entry per song: other versions of it ("(Remastered)", live takes...) are merged into it
+                    const byKey = new Map();
+                    for (const tracks of await fetchAlbumTracks(albums)) {
+                        for (const track of tracks) {
+                            const song = {
+                                name: track.trackName,
+                                duration: track.trackTimeMillis,
+                                trackNumber: track.trackNumber,
+                                albumName: track.collectionName,
+                                albumId: track.collectionId,
+                                artistName: track.artistName,
+                                releaseDate: track.releaseDate,
+                                artwork: track.artworkUrl100
+                            };
+                            const key = songKey(song.name);
+                            if (!byKey.has(key) || betterVersion(song, byKey.get(key)) < 0) byKey.set(key, song);
+                        }
+                    }
+                    const songs = [...byKey.values()];
 
                     if (songs.length === 0) {
                         setSearchState(s => ({ ...s, error: 'No songs found in selected albums.', loadingSongs: false }));
@@ -1152,6 +1269,29 @@
                 colorCache.current = {};
             };
 
+            // Back during a game: free before the first guess, a loss after it (otherwise leaving would dodge one)
+            const leaveGame = () => {
+                if (gameState.stage === 'playing' && !gameState.gameOver && gameState.guesses.length > 0) {
+                    setConfirmDialog({
+                        isOpen: true,
+                        type: 'leaveGame',
+                        title: 'Leave This Game?',
+                        message: "You've already started guessing, so leaving now counts as a loss."
+                    });
+                    return;
+                }
+                startOver();
+            };
+
+            const confirmLeaveGame = () => {
+                const newStats = { ...stats };
+                newStats.gamesPlayed++;
+                newStats.currentStreak = 0;
+                saveStats(newStats);
+                setConfirmDialog({ isOpen: false, type: null, data: null });
+                startOver();
+            };
+
             const giveUp = () => {
                 setConfirmDialog({
                     isOpen: true,
@@ -1251,9 +1391,15 @@
                 if (gameState.stage === 'selectAlbums') {
                     btn.style.display = 'flex';
                     const count = gameState.selectedAlbums.length;
-                    if (label) label.textContent = count > 0 ? `Play Game · ${count} album${count !== 1 ? 's' : ''}` : 'Play Game · select albums first';
-                    btn.style.opacity = (count === 0 || searchState.loadingSongs) ? '0.45' : '1';
-                    btn.style.cursor = (count === 0 || searchState.loadingSongs) ? 'not-allowed' : 'pointer';
+                    const loadingSongs = searchState.loadingSongs && searchState.loadingWhat === 'songs';
+                    if (label) label.textContent = loadingSongs ? 'Loading songs…' : count > 0 ? `Play Game · ${count} album${count !== 1 ? 's' : ''}` : 'Play Game · select albums first';
+                    const spinner = document.getElementById('playGameSpinner');
+                    const arrow = document.getElementById('playGameArrow');
+                    if (spinner) spinner.style.display = loadingSongs ? 'block' : 'none';
+                    if (arrow) arrow.style.display = loadingSongs ? 'none' : 'block';
+                    // Faded like every other busy or disabled button
+                    btn.style.opacity = (count === 0 || searchState.loadingSongs) ? '0.5' : '1';
+                    btn.style.cursor = (count === 0 || searchState.loadingSongs) ? (loadingSongs ? 'progress' : 'not-allowed') : 'pointer';
                 } else {
                     btn.style.display = 'none';
                 }
@@ -1261,7 +1407,7 @@
 
             const displayedPinnedGames = showAllPinned ? pinnedGames : pinnedGames.slice(0, 4);
 
-            const GameCard = useCallback(({ game, isPinned, onPin, onLoad, onEdit, onExpand, isExpanded, onDelete }) => (
+            const GameCard = useCallback(({ game, isPinned, onPin, onLoad, onEdit, onExpand, isExpanded, onDelete, loadingId }) => (
                 <div className="bg-white/10 rounded-xl border border-white/20 hover:bg-white/15 transition-all">
                     <div className="p-4">
                         <div className="flex items-center gap-3 mb-3">
@@ -1300,15 +1446,17 @@
                         <div className="flex gap-2">
                             <button
                                 onClick={() => onLoad(game)}
-                                className="flex-1 px-3 py-2 bg-white/10 hover:bg-white/20 text-white text-sm rounded-lg transition-all"
+                                disabled={!!loadingId}
+                                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-sm rounded-lg transition-all"
                             >
-                                Play
+                                {loadingId === 'game:' + game.id ? <><Loader2 className="w-4 h-4" />Loading…</> : 'Play'}
                             </button>
                             <button
                                 onClick={() => onEdit(game)}
-                                className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white text-sm rounded-lg"
+                                disabled={!!loadingId}
+                                className="flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-sm rounded-lg"
                             >
-                                Edit
+                                {loadingId === 'edit:' + game.id ? <><Loader2 className="w-4 h-4" />Loading…</> : 'Edit'}
                             </button>
                             <button
                                 onClick={(e) => {
@@ -1340,29 +1488,11 @@
 
                     <ConfirmDialog
                         isOpen={confirmDialog.isOpen}
-                        onConfirm={confirmDialog.type === 'giveUp' ? confirmGiveUp : confirmRemoveArtist}
+                        onConfirm={confirmDialog.type === 'giveUp' ? confirmGiveUp : confirmDialog.type === 'leaveGame' ? confirmLeaveGame : confirmRemoveArtist}
                         onCancel={() => setConfirmDialog({ isOpen: false, type: null, data: null })}
                         title={confirmDialog.title}
                         message={confirmDialog.message}
                     />
-
-                    {searchState.loadingSongs && gameState.stage === 'selectAlbums' && (
-                        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6"
-                            style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(12px)' }}>
-                            <div className="relative w-20 h-20">
-                                <svg className="animate-spin w-20 h-20 text-white/20" fill="none" viewBox="0 0 24 24">
-                                    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2"/>
-                                </svg>
-                                <svg className="animate-spin w-20 h-20 text-white absolute inset-0" fill="none" viewBox="0 0 24 24" style={{animationDuration:'0.8s'}}>
-                                    <path stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M12 2a10 10 0 0 1 10 10"/>
-                                </svg>
-                            </div>
-                            <div className="text-center">
-                                <p className="text-white text-2xl font-bold mb-1">Loading songs…</p>
-                                <p className="text-gray-400 text-sm">Fetching tracks from {gameState.selectedAlbums.length} album{gameState.selectedAlbums.length !== 1 ? 's' : ''}</p>
-                            </div>
-                        </div>
-                    )}
 
                     <div className="relative z-10">
                         <div className="flex justify-between items-center gap-3 pt-6 px-4 sm:pt-8 sm:px-8">
@@ -1372,7 +1502,7 @@
 
                             {(gameState.stage === 'playing' || gameState.gameOver) && (
                                 <button
-                                    onClick={startOver}
+                                    onClick={leaveGame}
                                     className="flex items-center gap-1.5 pl-2 pr-3 py-1.5 text-sm text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
                                 >
                                     <ArrowLeft className="w-4 h-4" />
@@ -1385,17 +1515,17 @@
                             {gameState.stage === 'recentGames' && (
                                 <div className="mt-2">
                                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                                        {/* Left Column - Stats */}
-                                        <div className="lg:col-span-1">
+                                        {/* Left Column - Stats (below the search on phones) */}
+                                        <div className="lg:col-span-1 order-2 lg:order-1">
                                             <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-6 shadow-2xl border border-white/10 sticky top-8">
                                                 <div className="text-center mb-6">
-                                                    <h2 className="text-3xl font-bold text-white mb-2">Guesser</h2>
+                                                    <h2 className="text-3xl font-bold text-white uppercase tracking-wide mb-2">Guesser</h2>
                                                     <p className="text-gray-300">Guess the song from its clues in {MAX_GUESSES} tries or fewer.</p>
                                                 </div>
 
                                                 {stats.gamesPlayed > 0 && (
                                                     <div className="space-y-4">
-                                                        <h3 className="text-sm font-medium text-white/50 text-center">Your stats</h3>
+                                                        <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50 text-center">Your stats</h3>
                                                         <div className="grid grid-cols-2 gap-3 text-center">
                                                             <div className="bg-white/10 rounded-lg p-3">
                                                                 <div className="text-2xl font-bold text-white">{stats.gamesPlayed}</div>
@@ -1421,26 +1551,26 @@
                                                             <div className="text-center p-3 bg-white/10 rounded-lg">
                                                                 <p className="text-xs text-gray-300">Favourite Artist</p>
                                                                 <p className="text-sm font-semibold text-white">{stats.favoriteArtist}</p>
-                                                                <p className="text-xs text-gray-400">{stats.artistCounts[stats.favoriteArtist]} games</p>
+                                                                <p className="text-xs text-gray-400">{stats.artistCounts[stats.favoriteArtist]} game{stats.artistCounts[stats.favoriteArtist] !== 1 ? 's' : ''}</p>
                                                             </div>
                                                         )}
 
                                                         <div>
-                                                            <h4 className="text-sm font-medium text-white/50 mb-2">Guess distribution</h4>
+                                                            <h4 className="text-xs font-semibold uppercase tracking-wider text-white/50 mb-2">Guess distribution</h4>
                                                             {(() => {
                                                                 const maxCount = Math.max(...stats.guessDistribution, 1);
                                                                 return stats.guessDistribution.map((count, idx) => (
                                                                     <div key={idx} className="flex items-center gap-2 mb-1">
                                                                         <span className="text-white w-4 text-sm">{idx + 1}</span>
                                                                         <div className="flex-1 bg-white/20 rounded h-5 overflow-hidden">
-                                                                            <div
-                                                                                className="bg-green-500 h-full flex items-center justify-end pr-2 transition-all"
-                                                                                style={{
-                                                                                    width: `${count > 0 ? Math.max((count / maxCount) * 100, 8) : 0}%`
-                                                                                }}
-                                                                            >
-                                                                                {count > 0 && <span className="text-white text-xs font-bold">{count}</span>}
-                                                                            </div>
+                                                                            {count > 0 && (
+                                                                                <div
+                                                                                    className="bg-green-500 h-full flex items-center justify-end pr-2 transition-all"
+                                                                                    style={{ width: `${Math.max((count / maxCount) * 100, 8)}%` }}
+                                                                                >
+                                                                                    <span className="text-white text-xs font-bold">{count}</span>
+                                                                                </div>
+                                                                            )}
                                                                         </div>
                                                                     </div>
                                                                 ));
@@ -1456,7 +1586,7 @@
                                         </div>
 
                                         {/* Right Column - Games & Search */}
-                                        <div className="lg:col-span-2">
+                                        <div className="lg:col-span-2 order-1 lg:order-2">
                                             <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-6 shadow-2xl border border-white/10">
                                                 {pinnedGames.length > 0 && (
                                                     <div className="mb-6">
@@ -1464,7 +1594,7 @@
                                                             onClick={togglePinnedCollapsed}
                                                             className="flex items-center justify-between w-full mb-3 hover:opacity-80 transition-opacity"
                                                         >
-                                                            <h3 className="text-sm font-medium text-white/50">Saved games ({pinnedGames.length})</h3>
+                                                            <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Saved games ({pinnedGames.length})</h3>
                                                             <ChevronDown className={`w-5 h-5 text-white transition-transform ${pinnedCollapsed ? '' : 'rotate-180'}`} />
                                                         </button>
 
@@ -1481,6 +1611,7 @@
                                                                             onEdit={editGame}
                                                                             onExpand={() => setExpandedGame(expandedGame === game.id ? null : game.id)}
                                                                             isExpanded={expandedGame === game.id}
+                                                                            loadingId={searchState.loadingSongs ? searchState.loadingId : null}
                                                                         />
                                                                     ))}
                                                                 </div>
@@ -1495,7 +1626,7 @@
                                                             onClick={toggleRecentCollapsed}
                                                             className="flex items-center justify-between w-full mb-3 hover:opacity-80 transition-opacity"
                                                         >
-                                                            <h3 className="text-sm font-medium text-white/50">Recent games</h3>
+                                                            <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Recent games</h3>
                                                             <ChevronDown className={`w-5 h-5 text-white transition-transform ${recentCollapsed ? '' : 'rotate-180'}`} />
                                                         </button>
 
@@ -1512,6 +1643,7 @@
                                                                         onExpand={() => setExpandedGame(expandedGame === game.id ? null : game.id)}
                                                                         isExpanded={expandedGame === game.id}
                                                                         onDelete={deleteRecentGame}
+                                                                        loadingId={searchState.loadingSongs ? searchState.loadingId : null}
                                                                     />
                                                                 ))}
                                                             </div>
@@ -1525,7 +1657,7 @@
                                                             onClick={toggleRymCollapsed}
                                                             className="flex items-center justify-between w-full mb-3 hover:opacity-80 transition-opacity"
                                                         >
-                                                            <h3 className="text-sm font-medium text-white/50 flex items-center gap-2">
+                                                            <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50 flex items-center gap-2">
                                                                 Recommended from your RYM ratings
                                                                 <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border border-amber-300/30 text-amber-300/80">Experimental</span>
                                                             </h3>
@@ -1554,9 +1686,9 @@
                                                                             <button
                                                                                 onClick={() => selectArtist(hit)}
                                                                                 disabled={searchState.loadingSongs}
-                                                                                className="w-full px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-sm rounded-lg transition-all"
+                                                                                className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-sm rounded-lg transition-all"
                                                                             >
-                                                                                Play
+                                                                                {searchState.loadingSongs && searchState.loadingId === 'artist:' + hit.artistId ? <><Loader2 className="w-4 h-4" />Loading…</> : 'Play'}
                                                                             </button>
                                                                         </div>
                                                                     </div>
@@ -1572,7 +1704,7 @@
                                                 )}
 
                                                 <div className="space-y-4">
-                                                    <label className="block text-sm font-medium text-white/50">Search for an artist</label>
+                                                    <label className="block text-xs font-semibold uppercase tracking-wider text-white/50">Search for an artist</label>
                                                     <div className="flex gap-3">
                                                         <input
                                                             type="text"
@@ -1586,10 +1718,10 @@
                                                         <button
                                                             onClick={searchArtist}
                                                             disabled={searchState.loading}
-                                                            className="px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center gap-2"
+                                                            className="px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-2"
                                                         >
                                                             {searchState.loading ? <Loader2 className="w-5 h-5" /> : <Search className="w-5 h-5" />}
-                                                            {searchState.loading ? 'Searching...' : 'Search'}
+                                                            {searchState.loading ? 'Searching…' : 'Search'}
                                                         </button>
                                                     </div>
                                                 </div>
@@ -1602,13 +1734,14 @@
 
                                                 {searchState.suggestions.length > 0 && (
                                                     <div className="space-y-3 mt-6">
-                                                        <h3 className="text-sm font-medium text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
+                                                        <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
                                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                                             {paginatedSuggestions.map((artist) => (
                                                                 <button
                                                                     key={artist.artistId}
                                                                     onClick={() => selectArtist(artist)}
-                                                                    className="w-full bg-white/10 hover:bg-white/20 rounded-xl p-4 text-left transition-all border border-white/20"
+                                                                    disabled={searchState.loadingSongs}
+                                                                    className="w-full bg-white/10 hover:bg-white/20 disabled:cursor-default rounded-xl p-4 text-left transition-all border border-white/20"
                                                                 >
                                                                     <div className="flex items-center justify-between gap-3">
                                                                         <div className="flex-1">
@@ -1617,7 +1750,7 @@
                                                                                 <p className="text-gray-300 text-sm mt-1">{artist.primaryGenreName}</p>
                                                                             )}
                                                                         </div>
-                                                                        <ChevronRight className="w-5 h-5 text-gray-300" />
+                                                                        {searchState.loadingSongs && searchState.loadingId === 'artist:' + artist.artistId ? <Loader2 className="w-5 h-5 text-white" /> : <ChevronRight className="w-5 h-5 text-gray-300" />}
                                                                     </div>
                                                                 </button>
                                                             ))}
@@ -1646,13 +1779,6 @@
                                                         )}
                                                     </div>
                                                 )}
-
-                                                {searchState.loadingSongs && (
-                                                    <div className="flex items-center justify-center gap-3 py-8">
-                                                        <Loader2 className="w-8 h-8 text-white" />
-                                                        <p className="text-white text-lg">Loading albums...</p>
-                                                    </div>
-                                                )}
                                             </div>
                                         </div>
                                     </div>
@@ -1672,7 +1798,7 @@
                                             <ArrowLeft className="w-6 h-6 text-white" />
                                         </button>
                                         <div className="flex-1">
-                                            <h2 className="text-2xl font-bold text-white">Select Albums</h2>
+                                            <h2 className="text-2xl font-bold text-white uppercase tracking-wide">Select Albums</h2>
                                             <p className="text-gray-400 text-sm mt-0.5">Choose which albums to include in the game</p>
                                         </div>
                                     </div>
@@ -1733,19 +1859,21 @@
                                             // "All" tab - show all albums from all artists
                                             tabTitle = 'All artists';
                                             gameState.selectedArtists.forEach(artist => {
-                                                const artistAlbums = gameState.artistAlbums[artist.artistId] || [];
-                                                albums = [...albums, ...artistAlbums];
+                                                albums = [...albums, ...visibleAlbums(artist.artistId)];
                                             });
                                         } else if (gameState.selectedArtists[selectedArtistTab]) {
                                             // Individual artist tab
                                             const artist = gameState.selectedArtists[selectedArtistTab];
                                             tabTitle = artist.artistName;
-                                            albums = gameState.artistAlbums[artist.artistId] || [];
+                                            albums = visibleAlbums(artist.artistId);
                                         }
+                                        const tabArtists = selectedArtistTab === -1 ? gameState.selectedArtists : [gameState.selectedArtists[selectedArtistTab]].filter(Boolean);
+                                        const totalReleases = tabArtists.reduce((n, ar) => n + (gameState.artistAlbums[ar.artistId] || []).length, 0);
+                                        const hiddenCount = totalReleases - albums.length;
 
                                         // RYM ratings for the albums shown (each artist matched against their own albums)
                                         const rymRatings = new Map();
-                                        if (rym) gameState.selectedArtists.forEach(ar => rymRatingsFor(rym, ar.artistName, gameState.artistAlbums[ar.artistId] || []).forEach((v, k) => rymRatings.set(k, v)));
+                                        if (rym) gameState.selectedArtists.forEach(ar => rymRatingsFor(rym, ar.artistName, visibleAlbums(ar.artistId)).forEach((v, k) => rymRatings.set(k, v)));
                                         const selectedFromThisTab = albums.filter(album =>
                                             gameState.selectedAlbums.find(a => a.collectionId === album.collectionId)
                                         );
@@ -1753,9 +1881,20 @@
 
                                         return (
                                             <div className="mb-20">
-                                                <div className="flex items-center justify-between mb-3">
-                                                    <h3 className="text-sm font-medium text-white/50">{tabTitle}</h3>
-                                                    <div className="flex gap-2">
+                                                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                                                    <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">{tabTitle}</h3>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        <button
+                                                            onClick={toggleShowAllReleases}
+                                                            role="switch"
+                                                            aria-checked={showAllReleases}
+                                                            className="flex items-center gap-2 px-3 py-1 bg-white/10 hover:bg-white/20 text-white text-sm rounded-lg transition-all"
+                                                        >
+                                                            <span className={`relative inline-block w-7 h-4 rounded-full transition-colors flex-shrink-0 ${showAllReleases ? 'bg-white' : 'bg-white/25'}`}>
+                                                                <span className={`absolute top-0.5 w-3 h-3 rounded-full transition-all ${showAllReleases ? 'left-3.5 bg-black' : 'left-0.5 bg-white'}`} />
+                                                            </span>
+                                                            Show singles, EPs and other editions{!showAllReleases && hiddenCount > 0 ? ` (${hiddenCount})` : ''}
+                                                        </button>
                                                         <button
                                                             onClick={selectAllAlbumsForTab}
                                                             disabled={allSelected}
@@ -1786,9 +1925,7 @@
                                                             >
                                                                 <img src={album.artworkUrl100} alt={album.collectionName} className="w-full aspect-square rounded-lg mb-2 object-cover" loading="lazy" />
                                                                 <p className="text-white font-medium text-sm text-center line-clamp-2">{album.collectionName}</p>
-                                                                {album.collectionType && (
-                                                                    <p className="text-gray-400 text-xs text-center mt-1">{album.collectionType}</p>
-                                                                )}
+                                                                <p className="text-gray-400 text-xs text-center mt-1">{releaseLabel(album)}</p>
                                                                 {rymRatings.has(album.collectionId) && (
                                                                     <p className="text-amber-300/80 text-xs text-center mt-1">Rated {rymStars(rymRatings.get(album.collectionId))} on RYM</p>
                                                                 )}
@@ -1811,14 +1948,14 @@
                                                 <ArrowLeft className="w-6 h-6 text-white" />
                                             </button>
                                             <div className="flex-1">
-                                                <h2 className="text-2xl font-bold text-white">Add Another Artist</h2>
+                                                <h2 className="text-2xl font-bold text-white uppercase tracking-wide">Add Another Artist</h2>
                                                 <p className="text-gray-300 text-sm mt-1">Search for an artist to add to your game</p>
                                             </div>
                                         </div>
 
                                         {/* Currently added artists chips */}
                                         <div className="mb-6">
-                                            <p className="text-sm font-medium text-white/50 mb-3">Already added</p>
+                                            <p className="text-xs font-semibold uppercase tracking-wider text-white/50 mb-3">Already added</p>
                                             <div className="flex flex-wrap gap-2">
                                                 {gameState.selectedArtists.map((artist, idx) => (
                                                     <div key={artist.artistId} className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium"
@@ -1850,10 +1987,10 @@
                                                 <button
                                                     onClick={searchArtist}
                                                     disabled={searchState.loading}
-                                                    className="px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:bg-gray-600 rounded-xl font-semibold flex items-center gap-2"
+                                                    className="px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-2"
                                                 >
                                                     {searchState.loading ? <Loader2 className="w-5 h-5" /> : <Search className="w-5 h-5" />}
-                                                    {searchState.loading ? 'Searching...' : 'Search'}
+                                                    {searchState.loading ? 'Searching…' : 'Search'}
                                                 </button>
                                             </div>
                                         </div>
@@ -1866,13 +2003,13 @@
 
                                         {searchState.suggestions.length > 0 && (
                                             <div className="space-y-3 mt-6">
-                                                <h3 className="text-sm font-medium text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
+                                                <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                                     {paginatedSuggestions.map((artist) => (
                                                         <button
                                                             key={artist.artistId}
                                                             onClick={() => selectArtist(artist)}
-                                                            disabled={!!gameState.selectedArtists.find(a => a.artistId === artist.artistId)}
+                                                            disabled={searchState.loadingSongs || !!gameState.selectedArtists.find(a => a.artistId === artist.artistId)}
                                                             className="w-full bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl p-4 text-left transition-all border border-white/20"
                                                         >
                                                             <div className="flex items-center justify-between gap-3">
@@ -1885,7 +2022,7 @@
                                                                         <p className="text-green-400 text-xs mt-1">Already added</p>
                                                                     )}
                                                                 </div>
-                                                                <ChevronRight className="w-5 h-5 text-gray-300" />
+                                                                {searchState.loadingSongs && searchState.loadingId === 'artist:' + artist.artistId ? <Loader2 className="w-5 h-5 text-white" /> : <ChevronRight className="w-5 h-5 text-gray-300" />}
                                                             </div>
                                                         </button>
                                                     ))}
@@ -1912,13 +2049,6 @@
                                                         </button>
                                                     </div>
                                                 )}
-                                            </div>
-                                        )}
-
-                                        {searchState.loadingSongs && (
-                                            <div className="flex items-center justify-center gap-3 py-8">
-                                                <Loader2 className="w-8 h-8 text-white" />
-                                                <p className="text-white text-lg">Loading albums...</p>
                                             </div>
                                         )}
                                     </div>
@@ -1967,27 +2097,34 @@
                                                     disabled={isSubmittingGuess}
                                                 />
 
-                                                {filteredSongs.length > 0 && (
-                                                    <div ref={dropdownRef} className="absolute top-full left-0 right-0 mt-2 bg-white/90 backdrop-blur-xl border border-white/30 rounded-xl overflow-hidden z-20 shadow-xl max-h-96 overflow-y-auto">
+                                                {filteredSongs.length > 0 && !isSubmittingGuess && (
+                                                    <div ref={dropdownRef} className="absolute top-full left-0 right-0 mt-2 bg-neutral-900/95 backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden z-20 shadow-2xl max-h-96 overflow-y-auto">
                                                         {filteredSongs.map((song, idx) => (
                                                             <button
                                                                 key={song.name}
                                                                 onClick={() => makeGuess(song)}
+                                                                onMouseEnter={() => setSelectedSongIndex(idx)}
                                                                 disabled={isSubmittingGuess}
-                                                                className={`w-full px-6 py-3 text-left transition-colors border-b border-gray-200 last:border-b-0 disabled:opacity-50 ${idx === selectedSongIndex ? 'dropdown-selected' : 'dropdown-not-selected'
+                                                                className={`w-full px-6 py-3 text-left transition-colors border-b border-white/10 last:border-b-0 disabled:opacity-50 ${idx === selectedSongIndex ? 'dropdown-selected' : 'dropdown-not-selected'
                                                                     }`}
                                                             >
                                                                 <p className="font-medium">{song.name}</p>
-                                                                <p className="text-sm">{song.albumName} - {song.artistName}</p>
+                                                                <p className="text-sm opacity-70">{song.albumName} - {song.artistName}</p>
                                                             </button>
                                                         ))}
                                                     </div>
                                                 )}
 
+                                                {filteredSongs.length === 0 && currentGuess.trim() && !isSubmittingGuess && (
+                                                    <div className="absolute top-full left-0 right-0 mt-2 bg-neutral-900/95 backdrop-blur-xl border border-white/15 rounded-xl px-6 py-4 z-20 text-white/60 text-sm">
+                                                        No songs match "{currentGuess.trim()}". Try the start of a word in the title.
+                                                    </div>
+                                                )}
+
                                                 {isSubmittingGuess && (
-                                                    <div className="absolute top-full left-0 right-0 mt-2 bg-white/90 backdrop-blur-xl border border-white/30 rounded-xl p-4 flex items-center justify-center gap-2 z-20">
-                                                        <Loader2 className="w-5 h-5 text-gray-900" />
-                                                        <span className="text-gray-900">Processing guess...</span>
+                                                    <div className="absolute top-full left-0 right-0 mt-2 bg-neutral-900/95 backdrop-blur-xl border border-white/15 rounded-xl p-4 flex items-center justify-center gap-2 z-20">
+                                                        <Loader2 className="w-5 h-5 text-white" />
+                                                        <span className="text-white">Processing guess...</span>
                                                     </div>
                                                 )}
                                             </div>
@@ -2108,8 +2245,11 @@
                padding:1rem 3.5rem; border-radius:1rem; font-size:1.125rem; font-weight:700;
                align-items:center; gap:0.75rem; white-space:nowrap;
                transition:transform 0.2s, opacity 0.2s;">
+        <svg id="playGameSpinner" class="animate-spin" style="display:none;width:1.5rem;height:1.5rem;flex-shrink:0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-width="2" d="M21 12a9 9 0 1 1-6.219-8.56"/>
+        </svg>
         <span id="playGameLabel">Play Game</span>
-        <svg style="width:1.5rem;height:1.5rem;flex-shrink:0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg id="playGameArrow" style="width:1.5rem;height:1.5rem;flex-shrink:0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
         </svg>
     </button>
@@ -2133,7 +2273,7 @@
             <div class="rounded-3xl p-6 shadow-2xl"
                 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
                 <div class="flex items-center justify-between mb-4">
-                    <h3 class="text-2xl font-bold text-white">Help</h3>
+                    <h3 class="text-2xl font-bold text-white uppercase tracking-wide">Help</h3>
                     <button
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
@@ -2172,7 +2312,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Find an artist:</strong> search for them and pick the right one from the results."><strong>Find an artist:</strong> search for them and pick the right one from the results.</p><p data-help-text="<strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool."><strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool.</p><p data-help-text="<strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Albums come first, then EPs and singles, newest first."><strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Albums come first, then EPs and singles, newest first.</p><p data-help-text="<strong>Start:</strong> hit Play Game at the bottom of the screen."><strong>Start:</strong> hit Play Game at the bottom of the screen.</p><p data-help-text="<strong>Recent and pinned games:</strong> setups you've played show up on the home screen so you can jump straight back in. Pin up to 8 to keep them there, and use the pencil to change the albums first."><strong>Recent and pinned games:</strong> setups you've played show up on the home screen so you can jump straight back in. Pin up to 8 to keep them there, and use the pencil to change the albums first.</p>
+                                <p data-help-text="<strong>Find an artist:</strong> search for them and pick the right one from the results."><strong>Find an artist:</strong> search for them and pick the right one from the results.</p><p data-help-text="<strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool."><strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool.</p><p data-help-text="<strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Only full albums are listed at first, newest first, with deluxe and other editions merged into one. Turn on Show singles, EPs and other editions to see everything."><strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Only full albums are listed at first, newest first, with deluxe and other editions merged into one. Turn on Show singles, EPs and other editions to see everything.</p><p data-help-text="<strong>Start:</strong> hit Play Game at the bottom of the screen."><strong>Start:</strong> hit Play Game at the bottom of the screen.</p><p data-help-text="<strong>Recent and saved games:</strong> setups you've played show up on the home screen so you can jump straight back in. Save up to 8 to keep them there, and use Edit to change the albums first."><strong>Recent and saved games:</strong> setups you've played show up on the home screen so you can jump straight back in. Save up to 8 to keep them there, and use Edit to change the albums first.</p>
                             </div>
                         </div>
                         <div data-help-section="playing" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -2184,7 +2324,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. Songs you've already guessed won't show up again.">Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. Songs you've already guessed won't show up again.</p><p data-help-text="You get 6 guesses. If you're completely stuck, Give Up shows you the answer.">You get 6 guesses. If you're completely stuck, Give Up shows you the answer.</p>
+                                <p data-help-text="Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list matches the start of words in the title, and an exact title always comes first. Different versions of a song (remasters, live takes) count as one song. Songs you've already guessed won't show up again.">Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list matches the start of words in the title, and an exact title always comes first. Different versions of a song (remasters, live takes) count as one song. Songs you've already guessed won't show up again.</p><p data-help-text="You get 6 guesses. If you're completely stuck, Give Up shows you the answer. A game in progress is saved, so reloading the page picks it up where you left off. Leaving with Back after your first guess counts as a loss.">You get 6 guesses. If you're completely stuck, Give Up shows you the answer. A game in progress is saved, so reloading the page picks it up where you left off. Leaving with Back after your first guess counts as a loss.</p>
                             </div>
                         </div>
                         <div data-help-section="clues" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -2256,6 +2396,7 @@
 <style>
 .help-section { transition: max-height 0.3s ease, opacity 0.3s ease; overflow: hidden; }
 .help-section-header { cursor: pointer; user-select: none; }
+.help-section-title { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.875rem; }
 .help-section-header:hover { opacity: 0.85; }
 .help-search-highlight { background: rgba(255,255,255,0.18); border-radius: 2px; }
 .help-section.hidden-section { display: none; }
@@ -2319,6 +2460,14 @@
 
   document.addEventListener('DOMContentLoaded', function() {
     initHelp('helpModal', 'helpSearch');
+  });
+  // Esc closes help
+  document.addEventListener('keydown', function(e) {
+    var modal = document.getElementById('helpModal');
+    if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+      modal.classList.add('hidden');
+      document.body.style.overflow = 'auto';
+    }
   });
   // Also init when modal is opened (in case DOMContentLoaded already fired)
   var _orig = window.openHelp;
