@@ -155,6 +155,8 @@
             }, true);
         })();
     </script>
+    <!-- RYM import (experimental): matches an imported RateYourMusic file with Apple Music in the background -->
+    <script src="rym.js"></script>
 </head>
 
 <body class="bg-black text-white">
@@ -263,30 +265,24 @@
         };
 
         // ── RYM import (experimental) ── shared by ranker.html and guesser.html; keep the copies identical ──
-        // The homepage's beta menu saves a parsed RateYourMusic export in localStorage:
-        //   { importedAt, albums: [{ artist, title, year, rating (1-10, 0 = unrated), reviewed }],
-        //     recs: { rated, reviewed, artists, done } }
-        // `recs` is worked out on the homepage when the file is imported: the picks that exist on
-        // iTunes as full albums (6+ tracks), each with its iTunes item as `hit`. This page only reads
-        // it and adds a "Recommended" section; it never looks anything up itself.
+        // rym.js (loaded in <head>) matches an imported RateYourMusic file with Apple Music in the background
+        // on every page. This page only reads its results and adds a "Recommended" section.
         const RYM_STORAGE = 'rymImport';
-        const readRymImport = () => {
-            try {
-                const d = JSON.parse(localStorage.getItem(RYM_STORAGE) || 'null');
-                return d && Array.isArray(d.albums) && d.albums.length ? d : null;
-            } catch (_) { return null; }
-        };
-        // The imported data (null if none). Follows imports, removals and matching progress in other tabs.
+        // The import (null if none) with its matched picks as `lists`, in a fresh random order for this visit.
+        // Follows imports, removals and matching progress in this tab and others.
         const useRymImport = () => {
-            const [data, setData] = React.useState(readRymImport);
-            React.useEffect(() => {
-                const onStorage = (e) => { if (e.key === RYM_STORAGE) setData(readRymImport()); };
-                window.addEventListener('storage', onStorage);
-                return () => window.removeEventListener('storage', onStorage);
-            }, []);
-            return data;
+            const [version, setVersion] = React.useState(0);
+            React.useEffect(() => (window.RYM ? window.RYM.onChange(() => setVersion(v => v + 1)) : undefined), []);
+            return React.useMemo(() => {
+                const data = window.RYM ? window.RYM.readImport() : null;
+                if (!data) return null;
+                const l = window.RYM.lists(data);
+                return {
+                    ...data,
+                    lists: { rated: RYM.mix(l.rated), reviewed: RYM.mix(l.reviewed), artists: RYM.mix(l.artists, 'artists'), done: l.done },
+                };
+            }, [version]);
         };
-        const rymRecs = (data) => ({ rated: [], reviewed: [], artists: [], done: false, ...(data && data.recs) });
         const rymNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&|\band\b/g, '').replace(/[^\p{L}\p{N}]/gu, '');
         const rymStars = (rating) => `${(rating / 2).toFixed(1).replace(/\.0$/, '')}/5`;
         const rymCover = (url, size = 300) => (url ? url.replace(/\/\d+x\d+bb\./, `/${size}x${size}bb.`) : null);
@@ -486,7 +482,7 @@
             // Experimental: artist recommendations from an imported RYM export (see the homepage beta menu)
             const rym = useRymImport();
             // Top artists the homepage matched with Apple Music when the file was imported
-            const rymLists = rym ? rymRecs(rym) : null;
+            const rymLists = rym ? rym.lists : null;
             const [rymCollapsed, setRymCollapsed] = useState(() => storage.get('guesser_recommended_collapsed', false));
             const dropdownRef = useRef(null);
             const colorCache = useRef({});
@@ -1540,10 +1536,10 @@
                                                             <div className="horizontal-scroll">
                                                                 {rymLists.artists.length === 0 && (
                                                                     <p className="text-sm text-white/40 py-2">
-                                                                        {rymLists.done ? 'None of your top artists could be found on Apple Music.' : "Still matching your RYM file with Apple Music. Keep the homepage open and they'll appear here."}
+                                                                        {rymLists.done ? 'None of your top artists could be found on Apple Music.' : "Still matching your RYM file with Apple Music. Picks appear here as it goes."}
                                                                     </p>
                                                                 )}
-                                                                {rymLists.artists.map(({ hit, ...artist }) => (
+                                                                {rymLists.artists.slice(0, 15).map(({ hit, ...artist }) => (
                                                                     <div key={artist.name} className="bg-white/10 rounded-xl border border-white/20 hover:bg-white/15 transition-all">
                                                                         <div className="p-4">
                                                                             <div className="flex items-center gap-3 mb-3">

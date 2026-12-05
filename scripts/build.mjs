@@ -53,7 +53,7 @@ const files = readdirSync(root, { withFileTypes: true }).filter((d) => d.isFile(
 const htmlFiles = files.map((d) => d.name).filter((n) => extname(n) === '.html' && !EXCLUDED_PAGES.has(n));
 const staticFiles = files
   .map((d) => d.name)
-  .filter((n) => /\.(png|ico|svg|jpg|jpeg|webp|webmanifest|txt|xml)$/i.test(n));
+  .filter((n) => /\.(png|ico|svg|jpg|jpeg|webp|webmanifest|txt|xml|js)$/i.test(n));
 
 // 1. Tailwind: one shared stylesheet for every page that used the CDN.
 const tailwindPages = htmlFiles.filter((n) => TAILWIND_CDN.test(readFileSync(join(root, n), 'utf8')));
