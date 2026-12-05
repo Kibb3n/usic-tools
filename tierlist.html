@@ -542,6 +542,36 @@
 
         const normalizeString = (str) => str.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+        // Bandcamp items (imported from Ranker) have no Apple Music id, so their
+        // tracks are read straight from the Bandcamp album page. Same approach as
+        // Ranker: our /api/bandcamp function first, then the allorigins proxy.
+        const fetchBandcampTrackInfo = async (url) => {
+            const attempts = [];
+            try { if (/(^|\.)bandcamp\.com$/i.test(new URL(url).hostname)) attempts.push('/api/bandcamp?url=' + encodeURIComponent(url)); } catch (e) { }
+            attempts.push('https://api.allorigins.win/raw?url=' + encodeURIComponent(url));
+            for (const attempt of attempts) {
+                try {
+                    const res = await fetch(attempt);
+                    if (!res.ok) continue;
+                    const html = await res.text();
+                    let data = null;
+                    const m = html.match(/var TralbumData\s*=\s*({[\s\S]*?});/);
+                    if (m) { try { data = JSON.parse(m[1]); } catch (e) { } }
+                    if (!data) {
+                        const d = html.match(/data-tralbum="([^"]+)"/);
+                        if (d) { try { const el = document.createElement('textarea'); el.innerHTML = d[1]; data = JSON.parse(el.value); } catch (e) { } }
+                    }
+                    if (data && data.trackinfo) return data.trackinfo.filter(t => t.title);
+                } catch (e) { }
+            }
+            return [];
+        };
+
+        // Key that identifies which album an item belongs to.
+        const albumKeyOf = (item) => item.source === 'bandcamp' && item.bandcampUrl
+            ? `bc|${item.bandcampUrl}`
+            : item.collectionId ? `it|${item.collectionId}` : `t|${normalizeString(item.albumTitle || item.title || '')}|${normalizeString(item.artist || '')}`;
+
         const TIER_COLORS = { S: '#ff7f7f', A: '#ffbf7f', B: '#ffdf7f', C: '#ffff7f', D: '#bfff7f', E: '#7fff7f', F: '#7fbfff' };
         const DEFAULT_TIERS = ['S', 'A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -1057,7 +1087,7 @@
                 if (chart.tierColors) setTierColors(chart.tierColors);
                 if (chart.showReorderButtons !== undefined) setShowReorderButtons(chart.showReorderButtons);
                 if (chart.songsMode !== undefined) setSongsMode(chart.songsMode);
-                if (chart.albumBackup) setAlbumBackup(chart.albumBackup);
+                setAlbumBackup(chart.albumBackup || null);
                 setTimeout(() => { isLoadingChartRef.current = false; }, 100);
             }, [saveToHistory]);
 
@@ -1377,6 +1407,14 @@
 
             const fetchAlbumTracks = useCallback(async (album) => {
                 try {
+                    if (album.source === 'bandcamp' && album.bandcampUrl) {
+                        const tracks = await fetchBandcampTrackInfo(album.bandcampUrl);
+                        return tracks.map((t, i) => ({
+                            id: `bandcamp-${t.track_id || t.id || `${album.bandcampUrl}-${i}`}`, title: t.title, artist: album.artist,
+                            image: album.image, albumTitle: album.title, trackNumber: t.track_num || i + 1,
+                            collectionId: null, source: 'bandcamp', bandcampUrl: album.bandcampUrl
+                        }));
+                    }
                     let collectionId = album.collectionId;
                     if (!collectionId) {
                         // Try to find via iTunes search
@@ -1620,7 +1658,7 @@
                         for (const album of tierAlbums) {
                             const tracks = await fetchAlbumTracks(album);
                             for (const t of tracks) {
-                                const k = `${normalizeString(t.title)}|||${normalizeString(t.artist)}|||${t.collectionId}`;
+                                const k = `${normalizeString(t.title)}|||${normalizeString(t.artist)}|||${t.collectionId || t.bandcampUrl}`;
                                 if (!seen.has(k)) { seen.add(k); nt[tn].push(t); }
                             }
                         }
@@ -1635,6 +1673,27 @@
                         nt.unranked = albumBackup.unranked || [];
                         setTiers(nt);
                         setAlbumBackup(null);
+                    } else {
+                        // No backup (e.g. a song list imported from Ranker): rebuild the
+                        // albums the songs came from and put them in unranked.
+                        const nt = {}; tierNames.forEach(n => { nt[n] = []; }); nt.unranked = [];
+                        const seen = new Set();
+                        for (const tn of [...tierNames, 'unranked']) {
+                            for (const song of (tiers[tn] || [])) {
+                                if (song.custom) { nt.unranked.push(song); continue; }
+                                const k = albumKeyOf(song);
+                                if (seen.has(k)) continue;
+                                seen.add(k);
+                                nt.unranked.push({
+                                    id: `album-${k}-${Date.now()}-${Math.random()}`,
+                                    title: song.albumTitle || song.title, artist: song.artist || '', image: song.image || '',
+                                    collectionId: song.collectionId || null,
+                                    source: song.source || (song.collectionId ? 'iTunes' : null),
+                                    bandcampUrl: song.bandcampUrl || null
+                                });
+                            }
+                        }
+                        setTiers(nt);
                     }
                     setSongsMode(false);
                 }

@@ -575,7 +575,14 @@ name: track.trackName,
 artwork: track.artworkUrl100,
 albumName: track.collectionName,
 color: color,
-previewUrl: track.previewUrl
+previewUrl: track.previewUrl,
+// Kept so the song can be traced back to its album (the Tier List needs
+// this to switch between song and album mode).
+artist: track.artistName || '',
+trackNumber: track.trackNumber || null,
+collectionId: track.source === 'bandcamp' ? null : (track.collectionId || null),
+source: track.source || null,
+bandcampUrl: track.bandcampUrl || null
 });
 }
 }
@@ -1427,7 +1434,12 @@ name: track.title,
 artwork: albumImage,
 albumName: albumTitle,
 color: '#ff0080',
-previewUrl: track.file?.['mp3-128'] || null
+previewUrl: track.file?.['mp3-128'] || null,
+artist: albumArtist,
+trackNumber: track.track_num || null,
+collectionId: null,
+source: 'bandcamp',
+bandcampUrl: url
 }));
 
 const shuffledIndices = shuffleArray(uniqueTracks.map((_, idx) => idx));
@@ -1804,7 +1816,7 @@ const tralbumMatch = html.match(/var TralbumData = ({[\s\S]*?});/);
 if (tralbumMatch) {
 const tralbumData = JSON.parse(tralbumMatch[1]);
 albumsList.push({ name: album.collectionName, artist: album.artistName });
-(tralbumData.trackinfo || []).forEach(track => { allTracks.push({ trackName: track.title, artworkUrl100: album.artworkUrl100, collectionName: album.collectionName, previewUrl: track.file?.['mp3-128'] || null }); });
+(tralbumData.trackinfo || []).forEach(track => { allTracks.push({ trackName: track.title, artworkUrl100: album.artworkUrl100, collectionName: album.collectionName, previewUrl: track.file?.['mp3-128'] || null, artistName: album.artistName, trackNumber: track.track_num || null, source: 'bandcamp', bandcampUrl: album.bandcampUrl }); });
 }
 } else {
 const songsData = await jsonpRequest(`https://itunes.apple.com/lookup?id=${albumId}&entity=song&limit=200`);
@@ -1857,7 +1869,11 @@ allTracks.push({
 trackName: track.title,
 artworkUrl100: album.artworkUrl100,
 collectionName: album.collectionName,
-previewUrl: track.file?.['mp3-128'] || null
+previewUrl: track.file?.['mp3-128'] || null,
+artistName: album.artistName,
+trackNumber: track.track_num || null,
+source: 'bandcamp',
+bandcampUrl: album.bandcampUrl
 });
 });
 }
@@ -2931,11 +2947,13 @@ const songName = state.songs[songIdx];
 const item = {
 id: `ranker-import-${songIdx}-${Date.now()}-${Math.random()}`,
 title: songName,
-artist: state.selectedArtist?.artistName || state.selectedArtist?.collectionName || '',
+artist: songData.artist || state.selectedArtist?.artistName || '',
 image: songData.artwork || '',
 albumTitle: songData.albumName || '',
 trackNumber: songData.trackNumber || null,
-collectionId: songData.collectionId || null
+collectionId: songData.collectionId || null,
+source: songData.source || null,
+bandcampUrl: songData.bandcampUrl || null
 };
 tierBuckets[tier].push(item);
 });
