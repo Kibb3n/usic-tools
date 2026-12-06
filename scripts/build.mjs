@@ -1,4 +1,4 @@
-// Production build for µsic tools. (cuepoint.html is not deployed.)
+// Production build for µsic tools.
 //
 // The HTML files in the repo root stay the source of truth and keep working
 // when opened directly (they load Babel standalone and the Tailwind Play CDN).
@@ -33,8 +33,9 @@ const VERCEL_ANALYTICS = `    <script>window.va = window.va || function () { (wi
     <script defer src="/_vercel/insights/script.js"></script>
 `;
 
-// Pages kept out of the deployed site (still in the repo, not served).
-const EXCLUDED_PAGES = new Set(['cuepoint.html']);
+// Pages kept out of the deployed site (still in the repo, not served). cuepoint.html is served at /cuepoint
+// but nothing links to it and it asks search engines not to list it, so it's reachable only by its address.
+const EXCLUDED_PAGES = new Set([]);
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, 'dist');

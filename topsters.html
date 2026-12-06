@@ -1718,6 +1718,8 @@
                             } catch (e) { }
                         }
 
+                        // Apple's own order is a fair guide to which release people mean
+                        const appleRank = new Map(((byAlbum.status === 'fulfilled' ? byAlbum.value.results : null) || []).map((r, i) => [r.collectionId, i]));
                         // Helper: normalize for dedup comparison
                         const normKey = (title, artist) =>
                             `${title.toLowerCase().replace(/[^a-z0-9]/g, '')}||${artist.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
@@ -1762,7 +1764,11 @@
                             }
 
                             if (searchYear && year && year !== searchYear) continue;
-                            if (item.collectionType === 'Album') score += 10;
+                            // Full albums before EPs and singles (Apple marks every release "Album", so go by the title and size)
+                            const tracks = item.trackCount || 0;
+                            const kind = / - single$/i.test(albumName) || (tracks && tracks <= 3) ? 'single' : / - ep$/i.test(albumName) || (tracks && tracks <= 6) ? 'ep' : 'album';
+                            score += kind === 'album' ? 40 : kind === 'ep' ? 0 : -60;
+                            if (appleRank.has(item.collectionId)) score += Math.max(0, 40 - appleRank.get(item.collectionId) * 2);
 
                             const normDedupKey = normKey(albumName, artistName);
                             seen.add(normDedupKey);
@@ -2047,6 +2053,7 @@
                 const t = touchDragRef.current;
                 if (t.longPressTimer) { clearTimeout(t.longPressTimer); t.longPressTimer = null; }
                 if (!t.active) return;
+                lastTouchDropRef.current = Date.now();
 
                 const touch = e.changedTouches[0];
                 removeGhost();
@@ -2140,6 +2147,36 @@
                 setDraggedItem(null);
                 setDraggedFrom(null);
             }, [draggedItem, draggedFrom, layout, aboutYouGrid, grid, replaceOnDrop, saveToHistory]);
+
+            // Clicking, tapping or pressing Enter on a search result puts it in the first empty slot
+            const lastTouchDropRef = useRef(0);
+            const [placedNote, setPlacedNote] = useState(null);
+            const placedNoteTimer = useRef(null);
+            const addToNextSlot = useCallback((album) => {
+                if (Date.now() - lastTouchDropRef.current < 600) return; // the tap that ended a long-press drag
+                const note = (text) => { clearTimeout(placedNoteTimer.current); setPlacedNote(text); placedNoteTimer.current = setTimeout(() => setPlacedNote(null), 2200); };
+                if (layout === 'aboutYou') {
+                    const cells = aboutYouGrid.map((cell, i) => cell && typeof cell === 'object' ? cell : { album: null, label: aboutYouLabels[i] || '' });
+                    const idx = cells.findIndex(c => !c.album);
+                    if (idx < 0) { openAlert("Every slot is filled. Drag the album onto a slot to replace what's there.", 'Chart Full'); return; }
+                    saveToHistory();
+                    cells[idx] = { ...cells[idx], album };
+                    setAboutYouGrid(cells);
+                    note(`Added "${album.title}" to ${cells[idx].label || 'slot ' + (idx + 1)}`);
+                    return;
+                }
+                const size = layout === 'standard' ? gridWidth * gridHeight : layout === 'classic' ? TOP42_GRID_SIZE : layout === 'classic2' ? TOP100_GRID_SIZE : grid.length;
+                let idx = -1;
+                for (let i = 0; i < size; i++) if (!grid[i]) { idx = i; break; }
+                if (idx < 0) { openAlert("Every slot is filled. Drag the album onto a slot to replace what's there.", 'Chart Full'); return; }
+                saveToHistory();
+                const newGrid = [...grid];
+                while (newGrid.length < size) newGrid.push(null);
+                newGrid[idx] = album;
+                setGrid(newGrid);
+                note(`Added "${album.title}" to slot ${idx + 1}`);
+            }, [layout, aboutYouGrid, grid, gridWidth, gridHeight, saveToHistory, setGrid]);
+            const resultKeyDown = (e, album) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addToNextSlot(album); } };
 
             const removeFromGrid = useCallback((index) => {
                 saveToHistory();
@@ -2772,6 +2809,9 @@
 
             return (
                 <div className="min-h-screen bg-black relative overflow-hidden">
+                    {placedNote && (
+                        <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-neutral-900/95 border border-white/15 text-white text-sm shadow-2xl max-w-[90vw] truncate">{placedNote}</div>
+                    )}
                     <AnimatedBackground colors={bgColors} />
 
                     {renameModalOpen && (
@@ -3397,6 +3437,12 @@
                                                                 {artistCatalog.map((album) => (
                                                                     <div
                                                                         key={album.id}
+                                                                        role="button"
+                                                                        tabIndex={0}
+                                                                        aria-label={`Add ${album.title} to the chart`}
+                                                                        title="Click to add to the next empty slot, or drag onto a slot"
+                                                                        onClick={() => addToNextSlot(album)}
+                                                                        onKeyDown={(e) => resultKeyDown(e, album)}
                                                                         draggable
                                                                         onDragStart={(e) => handleDragStart(e, album, null)}
                                                                         onDragEnd={handleDragEnd}
@@ -3425,6 +3471,12 @@
                                                             {paginatedResults.map((album) => (
                                                                 <div
                                                                     key={album.id}
+                                                                    role="button"
+                                                                    tabIndex={0}
+                                                                    aria-label={`Add ${album.title} by ${album.artist} to the chart`}
+                                                                    title="Click to add to the next empty slot, or drag onto a slot"
+                                                                    onClick={() => addToNextSlot(album)}
+                                                                    onKeyDown={(e) => resultKeyDown(e, album)}
                                                                     draggable
                                                                     onDragStart={(e) => handleDragStart(e, album, null)}
                                                                     onDragEnd={handleDragEnd}
@@ -4073,7 +4125,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Drag a result onto the slot you want. On a phone, press and hold a result, then drag it.">Drag a result onto the slot you want. On a phone, press and hold a result, then drag it.</p>
+                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.">Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.</p>
                             </div>
                         </div>
                         <div data-help-section="dragging" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4232,7 +4284,11 @@
   });
   // Also init when modal is opened (in case DOMContentLoaded already fired)
   var _orig = window.openHelp;
-  window.openHelpInit = function(modalId, searchId){ initHelp(modalId, searchId); };
+  window.openHelpInit = function(modalId, searchId){
+    initHelp(modalId, searchId);
+    // Opening this tool's help here counts too: the homepage stops showing its 'new' dot
+    try { const seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['topsters'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
+  };
 })();
 </script>
 

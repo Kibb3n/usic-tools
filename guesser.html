@@ -204,6 +204,19 @@
             </svg>
         );
 
+        // Shown where content is loading when no button is showing the spinner
+        const LoadingBlock = ({ label }) => (
+            <div role="status" className="flex items-center justify-center gap-3 py-8 text-white/60 text-sm">
+                <Loader2 className="w-5 h-5" />
+                {label}
+            </div>
+        );
+
+        // An artist's best-known album cover beside their name in search results (Apple has no artist photos)
+        const ArtistThumb = ({ url }) => url
+            ? <img src={url} alt="" loading="lazy" className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />
+            : <div className="w-12 h-12 rounded-lg bg-white/10 flex-shrink-0" aria-hidden="true" />;
+
         // The tick on a selected album tile
         const SelectedTick = () => (
             <span className="absolute top-1.5 right-1.5 z-10 w-7 h-7 rounded-full bg-white text-black flex items-center justify-center shadow-lg" aria-hidden="true">
@@ -467,10 +480,13 @@
         };
         // The same song whatever the version: "Airbag (Remastered)", "Airbag" and "Airbag - Live" share a key
         const songKey = (name) => catNorm(stripVersionTags(name, VERSION_WORDS)) || catNorm(name);
-        // Which of two versions of a song to keep: the plain title, then the original (earliest) release
+        // Which of two versions of a song to keep: the plain title, then the original (earliest) release.
+        // Apple gives a song on a soundtrack or best-of the original song's date, so when the dates match,
+        // the copy on the earliest album wins (Back In Black's own album, not the Iron Man 2 soundtrack).
         const betterVersion = (a, b) => {
             const plain = (name) => (stripVersionTags(name, VERSION_WORDS) === (name || '').trim() ? 0 : 1);
-            return plain(a.name) - plain(b.name) || new Date(a.releaseDate || 0) - new Date(b.releaseDate || 0);
+            const when = (d) => (d ? new Date(d).getTime() : Infinity);
+            return plain(a.name) - plain(b.name) || when(a.releaseDate) - when(b.releaseDate) || when(a.albumDate) - when(b.albumDate) || 0;
         };
         // ── end catalogue cleanup ────────────────────────────────────────────────────
 
@@ -480,6 +496,26 @@
             const good = songs.filter(s => !POOR_ANSWER.test(s.name || ''));
             const pool = good.length ? good : songs;
             return pool[Math.floor(Math.random() * pool.length)];
+        };
+        // Medleys ("Human After All / Together / One More Time / …") can't really be guessed, so they're left out
+        const MEDLEY = /\bmedley\b|\s\/\s.*\s\/\s/i;
+
+        // ── Shared games ── a link that opens the same game (same albums, same answer) for someone else.
+        // The answer is scrambled so it can't be read straight off the link; this only stops a quick peek.
+        const PUZZLE_KEY = 'usic';
+        const scramblePuzzle = (bytes) => bytes.map((b, i) => b ^ PUZZLE_KEY.charCodeAt(i % PUZZLE_KEY.length) ^ ((i * 7) & 255));
+        const encodePuzzle = (albumIds, answerName) => {
+            const bytes = [...new TextEncoder().encode(JSON.stringify({ c: albumIds, s: answerName }))];
+            return btoa(String.fromCharCode(...scramblePuzzle(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        };
+        const decodePuzzle = (code) => {
+            try {
+                const bin = atob(String(code).replace(/-/g, '+').replace(/_/g, '/'));
+                const bytes = scramblePuzzle([...bin].map(ch => ch.charCodeAt(0)));
+                const data = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
+                const okIds = Array.isArray(data.c) && data.c.length > 0 && data.c.length <= 100 && data.c.every(id => Number.isInteger(id) && id > 0);
+                return okIds && typeof data.s === 'string' && data.s.trim() ? data : null;
+            } catch (_) { return null; }
         };
 
         // Background when no covers are on screen
@@ -558,7 +594,7 @@
         // --- Background component ---
         function AnimatedBackground({ colors }) {
             return (
-                <div className="absolute inset-0 overflow-hidden pointer-events-none">
+                <div className="fixed inset-0 overflow-hidden pointer-events-none">
                     <div
                         className="absolute w-[1000px] h-[1000px] rounded-full blur-3xl"
                         style={{
@@ -709,6 +745,27 @@
                 scored.sort((a, b) => a.score - b.score || a.n.length - b.n.length || a.n.localeCompare(b.n));
                 return scored.slice(0, 10).map(s => s.song);
             }, [currentGuess, gameState.allSongs, gameState.guesses, gameState.stage]);
+
+            // A song already guessed that matches what's typed, to say so instead of "No songs match"
+            const guessedMatch = useMemo(() => {
+                const q = catNorm(currentGuess);
+                if (!q || gameState.stage !== 'playing') return null;
+                const hit = gameState.guesses.find(g => { const n = catNorm(g.song.name); return n === q || songKey(g.song.name) === q || n.startsWith(q) || (' ' + n).includes(' ' + q); });
+                return hit ? hit.song : null;
+            }, [currentGuess, gameState.guesses, gameState.stage]);
+
+            // Typing while a game loads: the guess box isn't on screen yet, so what's typed is kept and put in it
+            // once the game opens (null when not collecting)
+            const typedWhileLoadingRef = useRef(null);
+            useEffect(() => {
+                const onKey = (e) => {
+                    if (typedWhileLoadingRef.current === null || e.ctrlKey || e.metaKey || e.altKey) return;
+                    if (e.key === 'Backspace') typedWhileLoadingRef.current = typedWhileLoadingRef.current.slice(0, -1);
+                    else if (e.key.length === 1) typedWhileLoadingRef.current += e.key;
+                };
+                window.addEventListener('keydown', onKey);
+                return () => window.removeEventListener('keydown', onKey);
+            }, []);
 
             // Keyboard navigation for dropdown
             useEffect(() => {
@@ -1139,8 +1196,10 @@
                 const lookup = async (ids) => {
                     const data = await jsonpRequest(`https://itunes.apple.com/lookup?id=${ids.join(',')}&entity=song&limit=200`);
                     const byAlbum = new Map(ids.map(id => [id, []]));
+                    // Each track remembers its album's date, for picking the original copy of a song on several albums
+                    const albumDates = new Map((data.results || []).filter(r => r.wrapperType === 'collection').map(r => [r.collectionId, r.releaseDate]));
                     for (const t of data.results || []) {
-                        if (t.wrapperType === 'track' && t.kind === 'song' && byAlbum.has(t.collectionId)) byAlbum.get(t.collectionId).push(t);
+                        if (t.wrapperType === 'track' && t.kind === 'song' && byAlbum.has(t.collectionId)) byAlbum.get(t.collectionId).push({ ...t, collectionReleaseDate: albumDates.get(t.collectionId) });
                     }
                     return byAlbum;
                 };
@@ -1159,8 +1218,11 @@
                 return albums.map(a => cache.get(a.collectionId) || []);
             };
 
-            const loadGameConfig = async (artists, albums, loadingId = null) => {
+            // answerName: the answer of a shared game; otherwise one is picked at random
+            const loadGameConfig = async (artists, albums, loadingId = null, answerName = null) => {
                 clearTimeout(errorTimerRef.current);
+                const artistBoxBefore = searchState.artistName;
+                typedWhileLoadingRef.current = '';
                 setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'songs', loadingCount: albums.length, loadingId, error: '' }));
 
                 try {
@@ -1176,20 +1238,25 @@
                                 albumId: track.collectionId,
                                 artistName: track.artistName,
                                 releaseDate: track.releaseDate,
+                                albumDate: track.collectionReleaseDate,
                                 artwork: track.artworkUrl100
                             };
                             const key = songKey(song.name);
                             if (!byKey.has(key) || betterVersion(song, byKey.get(key)) < 0) byKey.set(key, song);
                         }
                     }
-                    const songs = [...byKey.values()];
+                    const everySong = [...byKey.values()];
+                    const withoutMedleys = everySong.filter(song => !MEDLEY.test(song.name || ''));
+                    const songs = withoutMedleys.length ? withoutMedleys : everySong;
 
                     if (songs.length === 0) {
+                        typedWhileLoadingRef.current = null;
                         setSearchState(s => ({ ...s, error: 'No songs found in selected albums.', loadingSongs: false }));
                         return;
                     }
 
-                    const randomSong = pickAnswer(songs);
+                    const sharedAnswer = answerName ? songs.find(song => songKey(song.name) === songKey(answerName)) : null;
+                    const randomSong = sharedAnswer || pickAnswer(songs);
                     setGameState(s => ({
                         ...s,
                         allSongs: songs,
@@ -1203,11 +1270,64 @@
                     setShowAnswer(false);
 
                     saveRecentGame({ artists, albums });
-                    setSearchState(s => ({ ...s, loadingSongs: false }));
+                    // What was typed while loading goes in the guess box (and out of the artist box, if it went there)
+                    const typed = (typedWhileLoadingRef.current || '').trimStart();
+                    typedWhileLoadingRef.current = null;
+                    setCurrentGuess(typed);
+                    setSearchState(s => ({ ...s, loadingSongs: false, artistName: typed ? artistBoxBefore : s.artistName }));
                 } catch (err) {
+                    typedWhileLoadingRef.current = null;
                     setSearchState(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.', loadingSongs: false }));
                 }
             };
+
+            // Opening a shared game: look up its albums, then load it with its answer
+            const loadSharedPuzzle = async (puzzle) => {
+                clearTimeout(errorTimerRef.current);
+                setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'puzzle', loadingId: 'puzzle', error: '' }));
+                try {
+                    const albums = [];
+                    for (let i = 0; i < puzzle.c.length; i += 50) {
+                        const data = await jsonpRequest(`https://itunes.apple.com/lookup?id=${puzzle.c.slice(i, i + 50).join(',')}`);
+                        albums.push(...(data.results || []).filter(r => r.wrapperType === 'collection'));
+                    }
+                    if (!albums.length) throw new Error('No albums');
+                    const artists = [];
+                    albums.forEach(a => { if (!artists.find(x => x.artistId === a.artistId)) artists.push({ artistId: a.artistId, artistName: a.artistName }); });
+                    setGameState(s => ({ ...s, selectedArtists: artists, selectedAlbums: albums }));
+                    await loadGameConfig(artists, albums, 'puzzle', puzzle.s);
+                } catch (err) {
+                    setSearchState(s => ({ ...s, loadingSongs: false, error: "Couldn't open that shared game. Try the link again in a moment." }));
+                }
+            };
+
+            const confirmSharedPuzzle = () => {
+                const puzzle = confirmDialog.data;
+                const newStats = { ...stats };
+                newStats.gamesPlayed++;
+                newStats.currentStreak = 0;
+                saveStats(newStats);
+                setConfirmDialog({ isOpen: false, type: null, data: null });
+                loadSharedPuzzle(puzzle);
+            };
+
+            // A shared game link (/guesser?play=...) opens that game. The address is tidied straight away, so a reload
+            // resumes the game like any other instead of starting it again.
+            useEffect(() => {
+                const code = new URLSearchParams(location.search).get('play');
+                if (code === null) return;
+                history.replaceState(history.state, '', location.pathname);
+                const puzzle = decodePuzzle(code);
+                if (!puzzle) {
+                    setSearchState(s => ({ ...s, error: "That shared game link is broken or incomplete. Ask for it again, or start your own game." }));
+                    return;
+                }
+                if (gameState.stage === 'playing' && !gameState.gameOver && gameState.guesses.length > 0) {
+                    setConfirmDialog({ isOpen: true, type: 'sharedPuzzle', data: puzzle, title: 'Play the Shared Game?', message: "You're partway through a game. Starting the shared one counts that game as a loss." });
+                    return;
+                }
+                loadSharedPuzzle(puzzle);
+            }, []);
 
             const startGame = async () => {
                 if (gameState.selectedAlbums.length === 0) {
@@ -1433,7 +1553,10 @@
                 }
 
                 const site = location.protocol === 'https:' ? location.origin : 'https://usic-tools.vercel.app';
-                return `${text}\n${site}/guesser`;
+                // A link to this same game, so friends get the same song. Only albums with a song in the game are needed.
+                const albumIds = [...new Set(gameState.allSongs.map(song => song.albumId).filter(Boolean))];
+                const link = albumIds.length && gameState.targetSong ? `${site}/guesser?play=${encodePuzzle(albumIds, gameState.targetSong.name)}` : `${site}/guesser`;
+                return `${text}\n${link}`;
             };
 
             const copyToClipboard = () => {
@@ -1457,6 +1580,34 @@
                 searchState.page * ITEMS_PER_PAGE,
                 (searchState.page + 1) * ITEMS_PER_PAGE
             );
+
+            // Each listed artist's top album cover, one request per page of results
+            const [artistArt, setArtistArt] = useState({});
+            const artistArtAsked = useRef(new Set());
+            const pageArtistIds = paginatedSuggestions.map(a => a.artistId).join(',');
+            useEffect(() => {
+                const ids = paginatedSuggestions.map(a => a.artistId).filter(id => !artistArtAsked.current.has(id));
+                if (!ids.length) return;
+                ids.forEach(id => artistArtAsked.current.add(id));
+                jsonpRequest(`https://itunes.apple.com/lookup?id=${ids.join(',')}&entity=album&limit=1`).then(data => {
+                    const found = {};
+                    let artistId = null; // albums follow the artist they were looked up for
+                    for (const r of data.results || []) {
+                        if (r.wrapperType === 'artist') artistId = r.artistId;
+                        else if (r.wrapperType === 'collection' && artistId && r.artworkUrl100 && !found[artistId]) found[artistId] = r.artworkUrl100;
+                    }
+                    setArtistArt(prev => ({ ...prev, ...found }));
+                }).catch(() => { });
+            }, [pageArtistIds]);
+
+            // New artist results start below the search box, often off screen on phones: bring them into view
+            const artistResultsRef = useRef(null);
+            useEffect(() => {
+                const el = artistResultsRef.current;
+                if (!el || !searchState.suggestions.length) return;
+                const top = el.getBoundingClientRect().top;
+                if (top > window.innerHeight * 0.55) window.scrollTo({ top: window.scrollY + top - 96, behavior: 'smooth' });
+            }, [searchState.suggestions]);
 
             const hintLevel = getHintLevel();
             const remainingGuesses = MAX_GUESSES - gameState.guesses.length;
@@ -1570,7 +1721,7 @@
 
                     <ConfirmDialog
                         isOpen={confirmDialog.isOpen}
-                        onConfirm={confirmDialog.type === 'giveUp' ? confirmGiveUp : confirmDialog.type === 'leaveGame' ? confirmLeaveGame : confirmRemoveArtist}
+                        onConfirm={confirmDialog.type === 'giveUp' ? confirmGiveUp : confirmDialog.type === 'leaveGame' ? confirmLeaveGame : confirmDialog.type === 'sharedPuzzle' ? confirmSharedPuzzle : confirmRemoveArtist}
                         onCancel={() => setConfirmDialog({ isOpen: false, type: null, data: null })}
                         title={confirmDialog.title}
                         message={confirmDialog.message}
@@ -1785,6 +1936,8 @@
                                                     </div>
                                                 )}
 
+                                                {searchState.loadingSongs && searchState.loadingId === 'puzzle' && <LoadingBlock label="Opening the shared game…" />}
+
                                                 <div className="space-y-4">
                                                     <label className="block text-xs font-semibold uppercase tracking-wider text-white/50">Search for an artist</label>
                                                     <div className="flex gap-2 sm:gap-3">
@@ -1815,7 +1968,7 @@
                                                 )}
 
                                                 {searchState.suggestions.length > 0 && (
-                                                    <div className="space-y-3 mt-6">
+                                                    <div ref={artistResultsRef} className="space-y-3 mt-6">
                                                         <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
                                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                                             {paginatedSuggestions.map((artist) => (
@@ -1826,8 +1979,9 @@
                                                                     className="w-full bg-white/10 hover:bg-white/20 disabled:cursor-default rounded-xl p-4 text-left transition-all border border-white/20"
                                                                 >
                                                                     <div className="flex items-center justify-between gap-3">
-                                                                        <div className="flex-1">
-                                                                            <p className="text-white font-semibold text-base">{artist.artistName}</p>
+                                                                        <ArtistThumb url={artistArt[artist.artistId]} />
+                                                                        <div className="flex-1 min-w-0">
+                                                                            <p className="text-white font-semibold text-base truncate">{artist.artistName}</p>
                                                                             {artist.primaryGenreName && (
                                                                                 <p className="text-gray-300 text-sm mt-1">{artist.primaryGenreName}</p>
                                                                             )}
@@ -2085,7 +2239,7 @@
                                         )}
 
                                         {searchState.suggestions.length > 0 && (
-                                            <div className="space-y-3 mt-6">
+                                            <div ref={artistResultsRef} className="space-y-3 mt-6">
                                                 <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Select an artist ({searchState.suggestions.length} results):</h3>
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                                     {paginatedSuggestions.map((artist) => (
@@ -2096,8 +2250,9 @@
                                                             className="w-full bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl p-4 text-left transition-all border border-white/20"
                                                         >
                                                             <div className="flex items-center justify-between gap-3">
-                                                                <div className="flex-1">
-                                                                    <p className="text-white font-semibold text-base">{artist.artistName}</p>
+                                                                <ArtistThumb url={artistArt[artist.artistId]} />
+                                                                <div className="flex-1 min-w-0">
+                                                                    <p className="text-white font-semibold text-base truncate">{artist.artistName}</p>
                                                                     {artist.primaryGenreName && (
                                                                         <p className="text-gray-300 text-sm mt-1">{artist.primaryGenreName}</p>
                                                                     )}
@@ -2200,7 +2355,9 @@
 
                                                 {filteredSongs.length === 0 && currentGuess.trim() && !isSubmittingGuess && (
                                                     <div className="absolute top-full left-0 right-0 mt-2 bg-neutral-900/95 backdrop-blur-xl border border-white/15 rounded-xl px-6 py-4 z-20 text-white/60 text-sm">
-                                                        No songs match "{currentGuess.trim()}". Try the start of a word in the title.
+                                                        {guessedMatch
+                                                            ? <>You've already guessed "{guessedMatch.name}".</>
+                                                            : <>No songs match "{currentGuess.trim()}". Try the start of a word in the title.</>}
                                                     </div>
                                                 )}
 
@@ -2273,6 +2430,7 @@
                                         </div>
                                     )}
 
+                                    {(gameState.guesses.length > 0 || !gameState.gameOver) && (
                                     <div className="bg-black/70 backdrop-blur-2xl rounded-2xl p-3 sm:p-4 border border-white/60 space-y-2 shadow-2xl">
                                         <div className="flex items-end gap-3 px-1 text-[11px] uppercase tracking-wider text-white font-medium">
                                             <span className="hidden sm:block flex-1">Song</span>
@@ -2307,7 +2465,15 @@
                                                 {gameState.guesses.length + i + 1}
                                             </div>
                                         ))}
+
+                                        {gameState.guesses.length > 0 && (
+                                            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 pt-1 text-xs text-white/70">
+                                                <span className="flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" />The answer is longer, newer or a later track</span>
+                                                <span className="flex items-center gap-1"><TrendingDown className="w-3.5 h-3.5" />shorter, older or an earlier track</span>
+                                            </div>
+                                        )}
                                     </div>
+                                    )}
                                 </div>
                                 );
                             })()}
@@ -2554,7 +2720,11 @@
   });
   // Also init when modal is opened (in case DOMContentLoaded already fired)
   var _orig = window.openHelp;
-  window.openHelpInit = function(modalId, searchId){ initHelp(modalId, searchId); };
+  window.openHelpInit = function(modalId, searchId){
+    initHelp(modalId, searchId);
+    // Opening this tool's help here counts too: the homepage stops showing its 'new' dot
+    try { const seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['guesser'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
+  };
 })();
 </script>
 

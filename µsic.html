@@ -101,10 +101,11 @@
             }
         }
 
+        /* The box is solid from the first frame (fading it in let the page behind show through); it just settles into place */
         @keyframes slideUp {
             from {
-                opacity: 0;
-                transform: translate(-50%, -45%);
+                opacity: 1;
+                transform: translate(-50%, -48%);
             }
 
             to {
@@ -114,11 +115,11 @@
         }
 
         .modal-backdrop {
-            animation: fadeIn 0.3s ease-out;
+            animation: fadeIn 0.15s ease-out;
         }
 
         .modal-content {
-            animation: slideUp 0.4s ease-out;
+            animation: slideUp 0.2s ease-out;
         }
 
         .help-icon {
@@ -306,7 +307,7 @@
                     </button>
                 </div>
                 <p class="text-gray-300 text-sm leading-relaxed">this site is still in early development — things might break, look weird, or not work as expected.</p>
-                <p class="text-gray-300 text-sm leading-relaxed mt-3">if you spot any bugs, please report them using the <span class="text-gray-100 font-semibold">report a bug</span> button on the homepage.</p>
+                <p class="text-gray-300 text-sm leading-relaxed mt-3">if you spot any bugs, please report them using the <span class="text-gray-100 font-semibold">report a bug</span> button at the top right of this page.</p>
 
                 <!-- Experimental: RYM ratings import -->
                 <details id="rymDetails" class="mt-5 group rounded-xl border border-white/10 bg-white/[0.03]">
@@ -406,14 +407,23 @@
                 <div class="space-y-3">
                     <div>
                         <label class="text-xs text-gray-400 mb-1 block">title</label>
-                        <input id="bugTitle" type="text" placeholder="brief description of the bug"
+                        <input id="bugTitle" type="text" maxlength="120" placeholder="brief description of the bug"
                             class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-white/25 transition-colors"/>
                     </div>
                     <div>
                         <label class="text-xs text-gray-400 mb-1 block">details</label>
-                        <textarea id="bugBody" rows="5" placeholder="what happened? what were you doing when it occurred?"
+                        <textarea id="bugBody" rows="5" maxlength="4000" placeholder="what happened? what were you doing when it occurred?"
                             class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-white/25 transition-colors resize-none"></textarea>
                     </div>
+                    <div>
+                        <label for="bugContact" class="text-xs text-gray-400 mb-1 block">your email or handle (optional, if you'd like a reply)</label>
+                        <input id="bugContact" type="text" maxlength="200" autocomplete="email" placeholder="leave blank to stay anonymous"
+                            class="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-white/25 transition-colors"/>
+                    </div>
+                    <label class="flex items-start gap-2 text-xs text-gray-400 cursor-pointer select-none">
+                        <input id="bugContext" type="checkbox" checked class="mt-0.5 accent-white">
+                        <span>include page and browser details (the page you came from, browser, screen size and how many saved rankings, charts and games you have). helps track the bug down.</span>
+                    </label>
                     <p id="bugError" class="hidden text-xs text-red-300" role="alert"></p>
                     <button id="bugSendBtn" onclick="submitBugReport()"
                         class="w-full py-2 rounded-xl text-sm font-semibold text-white transition-all"
@@ -466,7 +476,7 @@
                             </div>
                         </a>
                         <button onclick="showHelp('guesser')"
-                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How it works">
+                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How Guesser works">
                             <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                     d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -491,7 +501,7 @@
                             </div>
                         </a>
                         <button onclick="showHelp('ranker')"
-                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How it works">
+                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How Ranker works">
                             <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                     d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -516,7 +526,7 @@
                             </div>
                         </a>
                         <button onclick="showHelp('topsters')"
-                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How it works">
+                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How Topsters works">
                             <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                     d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -544,7 +554,7 @@
                             </div>
                         </a>
                         <button onclick="showHelp('tierlist')"
-                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How it works">
+                            class="help-button unread absolute top-4 right-4 w-9 h-9 bg-white/5 hover:bg-white/15 rounded-full flex items-center justify-center border border-white/10 hover:border-white/25 z-10" aria-label="How Tier List works">
                             <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                     d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -1069,6 +1079,24 @@
             document.getElementById('bugError').classList.add('hidden');
             document.getElementById('bugModal').classList.remove('hidden');
             document.body.style.overflow = 'hidden';
+            setTimeout(() => document.getElementById('bugTitle').focus(), 50);
+        }
+
+        // Page, browser and saved-data details sent with a report (only when the box is ticked)
+        function bugContext() {
+            // Topsters and Tier List keep their charts under .charts; the others store a list
+            const count = (key, inner) => { try { let v = JSON.parse(localStorage.getItem(key) || 'null'); if (inner && v) v = v[inner]; return Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : 0; } catch (_) { return '?'; } };
+            const from = document.referrer && document.referrer.startsWith(location.origin) ? document.referrer.slice(location.origin.length) || '/' : '(none)';
+            let rym = 'no';
+            try { rym = localStorage.getItem('rymImport') ? 'yes' : 'no'; } catch (_) { }
+            return [
+                'page: ' + location.pathname + ' (came from ' + from + ')',
+                'browser: ' + navigator.userAgent,
+                'screen: ' + screen.width + 'x' + screen.height + ', window ' + innerWidth + 'x' + innerHeight + ', ' + (devicePixelRatio || 1) + 'x',
+                'language: ' + (navigator.language || '?'),
+                'saved: ' + count('ranker_autosaves') + ' rankings, ' + count('topstersData', 'charts') + ' charts, ' + count('tierListData', 'charts') + ' tier lists, ' + count('guesser_recent_games') + ' recent guesser games, rym import: ' + rym,
+                'time: ' + new Date().toISOString()
+            ].join('\n');
         }
 
         function closeBugReport() {
@@ -1092,16 +1120,22 @@
             btn.textContent = 'sending...';
             btn.disabled = true;
             try {
+                // Contact and details go in the message itself, so they show up without changing the email template
+                const contact = document.getElementById('bugContact').value.trim();
+                const extras = [];
+                if (contact) extras.push('contact: ' + contact);
+                if (document.getElementById('bugContext').checked) extras.push(bugContext());
                 await emailjs.send('service_o0okd7c', 'template_ycla75q', {
                     bug_title: title || '(no title)',
-                    bug_body: body || '(no details provided)',
-                    name: 'anonymous',
+                    bug_body: (body || '(no details provided)') + (extras.length ? '\n\n---\n' + extras.join('\n') : ''),
+                    name: contact || 'anonymous',
                     email: 'kibben2005@gmail.com',
                 });
                 btn.textContent = 'sent, thanks';
                 setTimeout(() => {
                     closeBugReport();
                     document.getElementById('bugTitle').value = '';
+                    document.getElementById('bugContact').value = '';
                     bugBodyEl.value = '';
                     btn.textContent = 'send report';
                     btn.disabled = false;
