@@ -675,6 +675,27 @@
             return colours.length === 1 ? [colours[0], colours[0]] : colours;
         };
 
+        // ── Deezer ── Topsters searches Deezer first and falls back on Apple when Deezer fails or finds nothing.
+        // Deezer's API doesn't allow cross-site fetches, but it answers over JSONP like Apple's does.
+        const deezerRequest = async (path, timeoutMs = 8000) => {
+            const data = await jsonpRequest(`https://api.deezer.com/${path}${path.indexOf('?') >= 0 ? '&' : '?'}output=jsonp`, timeoutMs);
+            if (!data || data.error) throw new Error('Deezer request failed: ' + (data && data.error ? data.error.message : 'no reply'));
+            return data;
+        };
+        // Deezer serves a cover at any size; 600px matches the Apple covers
+        const deezerCover = (item) => `https://cdn-images.dzcdn.net/images/cover/${item.md5_image}/600x600-000000-80-0-0.jpg`;
+        const appleCover = (url100) => url100.replace('100x100bb', '600x600bb').replace('100x100', '600x600');
+        // Deezer's search leaves out the release year, so it's looked up per album when needed, and remembered
+        const deezerYears = new Map();
+        const deezerYear = (id) => {
+            if (!deezerYears.has(id)) deezerYears.set(id, deezerRequest(`album/${id}`)
+                .then(a => parseInt(a.release_date) || 0)
+                .catch(() => { deezerYears.delete(id); return 0; }));
+            return deezerYears.get(id);
+        };
+        // Lower case, no accents, punctuation as spaces
+        const flatText = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
         // Background for an empty chart
         const EMPTY_BG = ['#0d0d1a', '#0a1520'];
 
@@ -990,6 +1011,18 @@
                 searchResults.slice(searchPage * itemsPerPage, (searchPage + 1) * itemsPerPage),
                 [searchResults, searchPage]
             );
+            // Deezer's search leaves out the release year, so it's looked up for the results on screen
+            useEffect(() => {
+                const missing = paginatedResults.filter(r => r.source === 'deezer' && !r.yearChecked);
+                if (!missing.length) return;
+                let live = true;
+                Promise.all(missing.map(r => deezerYear(r.deezerId).then(y => [r.id, y]))).then(pairs => {
+                    if (!live) return;
+                    const years = new Map(pairs);
+                    setSearchResults(rs => rs.map(r => years.has(r.id) ? { ...r, year: years.get(r.id) || r.year, yearChecked: true } : r));
+                });
+                return () => { live = false; };
+            }, [paginatedResults]);
 
             // ── Background ──────────────────────────────────────
             // The background comes from the chart's covers: the album you placed most recently, then the chart's top
@@ -1581,58 +1614,70 @@
                 return str.toLowerCase().replace(/[^a-z0-9]/g, '');
             }, []);
 
-            // Load full discography for a chosen artist
+            // Load full discography for a chosen artist: Deezer's catalogue first, Apple's if that fails or is empty
+            const catalogForRef = useRef(null);
             const loadArtistCatalog = useCallback(async (artist) => {
+                catalogForRef.current = artist;
                 setSelectedArtist(artist);
                 setArtistCatalog([]);
                 setArtistCatalogLoading(true);
                 try {
-                    const safeImg = (url100) => url100
-                        ? url100.replace('100x100bb', '600x600bb').replace('100x100', '600x600')
-                        : null;
-                    const resp = await jsonpRequest(
-                        `https://itunes.apple.com/lookup?id=${artist.id}&entity=album&limit=200`
-                    );
                     const albums = [];
-                    const seen = new Set();
-                    for (const item of (resp.results || [])) {
-                        if (item.wrapperType !== 'collection') continue;
-                        if (!item.artworkUrl100) continue;
-                        const key = `${item.collectionId}`;
-                        if (seen.has(key)) continue;
-                        seen.add(key);
-                        albums.push({
-                            id: `itunes-${item.collectionId}`,
-                            title: item.collectionName || 'Unknown Album',
-                            artist: item.artistName || artist.name,
-                            image: safeImg(item.artworkUrl100),
-                            year: item.releaseDate ? new Date(item.releaseDate).getFullYear() : '',
-                        });
+                    if (artist.deezerId) {
+                        try {
+                            const resp = await deezerRequest(`artist/${artist.deezerId}/albums?limit=200`);
+                            const seen = new Set();
+                            for (const item of (resp.data || [])) {
+                                if (!item.md5_image || !item.title) continue;
+                                // The same release listed twice with the same cover shows once
+                                const key = `${flatText(item.title)}|${item.md5_image}`;
+                                if (seen.has(key)) continue;
+                                seen.add(key);
+                                albums.push({
+                                    id: `deezer-${item.id}`,
+                                    deezerId: item.id,
+                                    title: item.title,
+                                    artist: artist.name,
+                                    image: deezerCover(item),
+                                    year: parseInt(item.release_date) || '',
+                                    source: 'deezer',
+                                });
+                            }
+                        } catch (e) {
+                            console.warn('Deezer catalogue failed, trying Apple:', e);
+                        }
+                    }
+                    if (!albums.length) {
+                        let appleId = artist.appleId;
+                        if (!appleId) {
+                            const found = await jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(artist.name)}&entity=musicArtist&limit=5`);
+                            const match = (found.results || []).find(r => flatText(r.artistName) === flatText(artist.name));
+                            appleId = match && match.artistId;
+                        }
+                        if (appleId) {
+                            const resp = await jsonpRequest(`https://itunes.apple.com/lookup?id=${appleId}&entity=album&limit=200`);
+                            const seen = new Set();
+                            for (const item of (resp.results || [])) {
+                                if (item.wrapperType !== 'collection' || !item.artworkUrl100) continue;
+                                if (seen.has(item.collectionId)) continue;
+                                seen.add(item.collectionId);
+                                albums.push({
+                                    id: `itunes-${item.collectionId}`,
+                                    title: item.collectionName || 'Unknown Album',
+                                    artist: item.artistName || artist.name,
+                                    image: appleCover(item.artworkUrl100),
+                                    year: item.releaseDate ? new Date(item.releaseDate).getFullYear() : '',
+                                    source: 'itunes',
+                                });
+                            }
+                        }
                     }
                     albums.sort((a, b) => (b.year || 0) - (a.year || 0));
-                    setArtistCatalog(albums);
+                    if (catalogForRef.current === artist) setArtistCatalog(albums);
                 } catch (e) {
                     console.error('Catalog load failed:', e);
                 } finally {
-                    setArtistCatalogLoading(false);
-                }
-            }, []);
-
-            const LASTFM_API_KEY = '33866e12a02528e0bb9211bd2f351c28';
-
-            // Fetch from Last.fm album.search (returns JSON via CORS-friendly endpoint)
-            const searchLastFm = useCallback(async (albumTerm, artistTerm) => {
-                try {
-                    const query = artistTerm ? `${albumTerm} ${artistTerm}` : albumTerm;
-                    const url = `https://ws.audioscrobbler.com/2.0/?method=album.search&album=${encodeURIComponent(query)}&api_key=${LASTFM_API_KEY}&format=json&limit=30`;
-                    const resp = await fetch(url);
-                    if (!resp.ok) return [];
-                    const data = await resp.json();
-                    const matches = data?.results?.albummatches?.album || [];
-                    return matches;
-                } catch (e) {
-                    console.error('Last.fm search failed:', e);
-                    return [];
+                    if (catalogForRef.current === artist) setArtistCatalogLoading(false);
                 }
             }, []);
 
@@ -1660,160 +1705,113 @@
                         // Phase 1: return a list of matching artists
                         const artistQuery = advSearch.artist.trim();
                         if (!artistQuery) { setLoading(false); return; }
+                        let artists = [];
+                        let failures = 0;
+                        // Deezer first, which has artist photos. Its search also suggests similar artists, so only
+                        // names that match what was typed are kept, unless none do. Empty profiles and one-off
+                        // "X feat. Y" credits are left out too.
                         try {
-                            const artistData = await jsonpRequest(
-                                `https://itunes.apple.com/search?term=${encodeURIComponent(artistQuery)}&entity=musicArtist&attribute=artistTerm&limit=20`
-                            );
-                            const artists = [];
-                            const seen = new Set();
-                            for (const a of (artistData.results || [])) {
-                                if (!a.artistId || seen.has(a.artistId)) continue;
-                                seen.add(a.artistId);
-                                artists.push({
-                                    id: a.artistId,
-                                    name: a.artistName || 'Unknown Artist',
-                                    genre: a.primaryGenreName || '',
-                                    url: a.artistLinkUrl || '',
-                                });
+                            const dz = await deezerRequest(`search/artist?q=${encodeURIComponent(artistQuery)}&limit=25`);
+                            const words = flatText(artistQuery).split(' ').filter(Boolean);
+                            const featured = /\b(feat|ft|featuring)\b/i;
+                            const all = (dz.data || []).filter(a => a.id && a.name && a.nb_album > 0 && (featured.test(artistQuery) || !featured.test(a.name))).map(a => ({
+                                id: `deezer-${a.id}`,
+                                deezerId: a.id,
+                                name: a.name,
+                                // Artists without a photo get Deezer's blank placeholder, whose address has no image id
+                                picture: a.picture_medium && !/\/artist\/\//.test(a.picture_medium) ? a.picture_medium : '',
+                                releases: a.nb_album || 0,
+                                source: 'deezer',
+                            }));
+                            const named = all.filter(a => { const w = flatText(a.name).split(' '); return words.every(t => w.some(x => x.startsWith(t))); });
+                            artists = (named.length ? named : all).slice(0, 20);
+                        } catch (e) {
+                            failures++;
+                            console.warn('Deezer artist search failed, using Apple:', e);
+                        }
+                        if (!artists.length) {
+                            try {
+                                const artistData = await jsonpRequest(
+                                    `https://itunes.apple.com/search?term=${encodeURIComponent(artistQuery)}&entity=musicArtist&attribute=artistTerm&limit=20`
+                                );
+                                const seen = new Set();
+                                for (const a of (artistData.results || [])) {
+                                    if (!a.artistId || seen.has(a.artistId)) continue;
+                                    seen.add(a.artistId);
+                                    artists.push({
+                                        id: a.artistId,
+                                        appleId: a.artistId,
+                                        name: a.artistName || 'Unknown Artist',
+                                        genre: a.primaryGenreName || '',
+                                        url: a.artistLinkUrl || '',
+                                        source: 'itunes',
+                                    });
+                                }
+                            } catch (e) {
+                                failures++;
+                                console.error('Artist search failed:', e);
                             }
-                            setArtistResults(artists);
-                            if (!artists.length) setSearchNotice(`No artists found for "${artistQuery}". Check the spelling or try a different name.`);
-                        } catch (e) { console.error('Artist search failed:', e); setSearchNotice("The search didn't work. Try again in a moment."); }
+                        }
+                        setArtistResults(artists);
+                        if (!artists.length) setSearchNotice(failures === 2
+                            ? "The search didn't work. Try again in a moment."
+                            : `No artists found for "${artistQuery}". Check the spelling or try a different name.`);
                         setLoading(false);
                         return;
                     } else {
-                        // Album search: use albumTerm attribute for precision
                         const albumTerm = advSearch.album.trim();
                         const artistTerm = advSearch.artist.trim();
                         const searchYear = parseInt(advSearch.year);
-
-                        // Build query: combine album + artist for better iTunes relevance
                         const combinedTerm = artistTerm ? `${albumTerm} ${artistTerm}` : albumTerm;
 
-                        // Run iTunes and Last.fm searches in parallel
-                        const [byAlbum, byCombined, lastFmResults] = await Promise.allSettled([
+                        // Deezer leads. Apple is asked at the same time, to fill in anything Deezer doesn't have and to
+                        // take over when Deezer fails or finds nothing.
+                        const appleAsk = Promise.allSettled([
                             jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(albumTerm)}&entity=album&attribute=albumTerm&limit=50`),
                             artistTerm
                                 ? jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(combinedTerm)}&entity=album&limit=50`)
-                                : Promise.resolve({ results: [] }),
-                            searchLastFm(albumTerm, artistTerm)
+                                : Promise.resolve({ results: [] })
                         ]);
+                        let deezerItems = [];
+                        let deezerFailed = false;
+                        try {
+                            deezerItems = (await deezerRequest(`search/album?q=${encodeURIComponent(combinedTerm)}&limit=50`)).data || [];
+                        } catch (e) {
+                            deezerFailed = true;
+                            console.warn('Deezer album search failed, using Apple:', e);
+                        }
+                        const deezerWorked = deezerItems.length > 0;
+                        // With Deezer's results in hand, Apple gets two more seconds rather than its full 15
+                        const [byAlbum, byCombined] = deezerWorked
+                            ? await Promise.race([appleAsk, new Promise(r => setTimeout(() => r([{ status: 'rejected' }, { status: 'rejected' }]), 2000))])
+                            : await appleAsk;
 
-                        const itunesItems = [
-                            ...((byAlbum.status === 'fulfilled' ? byAlbum.value.results : null) || []),
-                            ...((byCombined.status === 'fulfilled' ? byCombined.value.results : null) || [])
-                        ].filter(item => item.wrapperType === 'collection');
-                        // Apple's text search leaves some albums out (Frank Ocean's Blonde, for one), so with an
-                        // artist given, their whole catalogue is checked as well
-                        if (artistTerm) {
+                        const appleResults = (r) => (r.status === 'fulfilled' && r.value && r.value.results) || [];
+                        const itunesItems = [...appleResults(byAlbum), ...appleResults(byCombined)].filter(item => item.wrapperType === 'collection');
+                        // Apple's text search leaves some albums out (Frank Ocean's Blonde, for one), so when Apple is
+                        // the only source and an artist is given, their whole catalogue is checked as well
+                        if (artistTerm && !deezerWorked) {
                             try {
-                                const flat = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
                                 const found = await jsonpRequest(`https://itunes.apple.com/search?term=${encodeURIComponent(artistTerm)}&entity=musicArtist&limit=5`);
-                                const artist = (found.results || []).find(r => flat(r.artistName) === flat(artistTerm)) || (found.results || [])[0];
+                                const artist = (found.results || []).find(r => flatText(r.artistName) === flatText(artistTerm)) || (found.results || [])[0];
                                 if (artist) {
                                     const catalog = await jsonpRequest(`https://itunes.apple.com/lookup?id=${artist.artistId}&entity=album&limit=200`);
-                                    const q = flat(albumTerm);
-                                    itunesItems.push(...(catalog.results || []).filter(r => r.wrapperType === 'collection' && flat(r.collectionName).includes(q)));
+                                    const q = flatText(albumTerm);
+                                    itunesItems.push(...(catalog.results || []).filter(r => r.wrapperType === 'collection' && flatText(r.collectionName).includes(q)));
                                 }
                             } catch (e) { }
                         }
-
-                        // Apple's own order is a fair guide to which release people mean
-                        const appleRank = new Map(((byAlbum.status === 'fulfilled' ? byAlbum.value.results : null) || []).map((r, i) => [r.collectionId, i]));
-                        // Helper: normalize for dedup comparison
-                        const normKey = (title, artist) =>
-                            `${title.toLowerCase().replace(/[^a-z0-9]/g, '')}||${artist.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-
-                        const seen = new Set();
-                        const scored = [];
-
-                        // Process iTunes results first
-                        for (const item of itunesItems) {
-                            const key = `itunes-${item.collectionId}`;
-                            if (seen.has(key)) continue;
-                            seen.add(key);
-
-                            const albumName = item.collectionName;
-                            const artistName = item.artistName;
-                            const year = item.releaseDate ? new Date(item.releaseDate).getFullYear() : 0;
-
-                            const albumLower = albumName.toLowerCase();
-                            const artistLower = artistName.toLowerCase();
-                            const searchAlbumLower = albumTerm.toLowerCase();
-                            const searchArtistLower = artistTerm.toLowerCase();
-
-                            let score = 0;
-
-                            // Album title scoring
-                            if (albumLower === searchAlbumLower) score += 200;
-                            else if (albumLower.startsWith(searchAlbumLower)) score += 100;
-                            else if (albumLower.includes(searchAlbumLower)) score += 50;
-                            else {
-                                const qWords = searchAlbumLower.split(/\s+/).filter(w => w.length > 1);
-                                const aWords = albumLower.split(/\s+/);
-                                const matchCount = qWords.filter(w => aWords.some(aw => aw === w || aw.startsWith(w))).length;
-                                score += matchCount * 15;
-                                if (matchCount === 0) continue;
-                            }
-
-                            // Artist scoring
-                            if (searchArtistLower) {
-                                if (artistLower === searchArtistLower) score += 100;
-                                else if (artistLower.includes(searchArtistLower) || searchArtistLower.includes(artistLower)) score += 50;
-                                else score -= 20;
-                            }
-
-                            if (searchYear && year && year !== searchYear) continue;
-                            // Full albums before EPs and singles (Apple marks every release "Album", so go by the title and size)
-                            const tracks = item.trackCount || 0;
-                            const kind = / - single$/i.test(albumName) || (tracks && tracks <= 3) ? 'single' : / - ep$/i.test(albumName) || (tracks && tracks <= 6) ? 'ep' : 'album';
-                            score += kind === 'album' ? 40 : kind === 'ep' ? 0 : -60;
-                            if (appleRank.has(item.collectionId)) score += Math.max(0, 40 - appleRank.get(item.collectionId) * 2);
-
-                            const normDedupKey = normKey(albumName, artistName);
-                            seen.add(normDedupKey);
-
-                            scored.push({
-                                id: key,
-                                title: albumName,
-                                artist: artistName,
-                                image: item.artworkUrl100.replace('100x100', '600x600'),
-                                year,
-                                score,
-                                source: 'itunes'
-                            });
+                        if (deezerFailed && byAlbum.status === 'rejected' && !itunesItems.length) {
+                            throw new Error('Deezer and Apple both failed');
                         }
 
-                        // Process Last.fm results, skipping duplicates already found via iTunes
-                        const lfmAlbums = lastFmResults.status === 'fulfilled' ? (lastFmResults.value || []) : [];
                         const searchAlbumLower = albumTerm.toLowerCase();
                         const searchArtistLower = artistTerm.toLowerCase();
-
-                        for (const item of lfmAlbums) {
-                            const albumName = item.name || '';
-                            const artistName = typeof item.artist === 'string' ? item.artist : (item.artist?.name || '');
-                            if (!albumName || !artistName) continue;
-
-                            // Skip if we already have a matching iTunes result
-                            const normDedupKey = normKey(albumName, artistName);
-                            if (seen.has(normDedupKey)) continue;
-                            seen.add(normDedupKey);
-
-                            // Get the best available image from Last.fm (extralarge or mega preferred)
-                            const images = Array.isArray(item.image) ? item.image : [];
-                            const imgEntry = images.find(i => i.size === 'mega') ||
-                                             images.find(i => i.size === 'extralarge') ||
-                                             images.find(i => i.size === 'large') ||
-                                             images[images.length - 1];
-                            const imageUrl = imgEntry && imgEntry['#text'] ? imgEntry['#text'] : null;
-                            if (!imageUrl) continue; // skip entries with no artwork
-
+                        // How well a title and artist match what was typed; null when the title doesn't match at all
+                        const matchScore = (albumName, artistName) => {
                             const albumLower = albumName.toLowerCase();
                             const artistLower = artistName.toLowerCase();
-
                             let score = 0;
-
-                            // Album title scoring (same logic as iTunes)
                             if (albumLower === searchAlbumLower) score += 200;
                             else if (albumLower.startsWith(searchAlbumLower)) score += 100;
                             else if (albumLower.includes(searchAlbumLower)) score += 50;
@@ -1821,29 +1819,72 @@
                                 const qWords = searchAlbumLower.split(/\s+/).filter(w => w.length > 1);
                                 const aWords = albumLower.split(/\s+/);
                                 const matchCount = qWords.filter(w => aWords.some(aw => aw === w || aw.startsWith(w))).length;
+                                if (matchCount === 0) return null;
                                 score += matchCount * 15;
-                                if (matchCount === 0) continue;
                             }
-
                             if (searchArtistLower) {
                                 if (artistLower === searchArtistLower) score += 100;
                                 else if (artistLower.includes(searchArtistLower) || searchArtistLower.includes(artistLower)) score += 50;
                                 else score -= 20;
                             }
+                            return score;
+                        };
+                        // Full albums before EPs, compilations and singles
+                        const kindScore = { album: 40, ep: 0, compile: -20, single: -60 };
+                        // Apple adds " - Single" and " - EP" to titles, Deezer doesn't
+                        const normKey = (title, artist) =>
+                            `${flatText(title.replace(/ - (single|ep)$/i, '')).replace(/ /g, '')}||${flatText(artist).replace(/ /g, '')}`;
 
-                            // Last.fm doesn't provide year in search results so no year filter here
-                            // Slightly lower base score vs iTunes since no year/type metadata
-                            score -= 5;
+                        const seen = new Set();
+                        let scored = [];
 
-                            scored.push({
-                                id: `lastfm-${albumName}-${artistName}`.replace(/\s+/g, '_'),
-                                title: albumName,
-                                artist: artistName,
-                                image: imageUrl,
-                                year: 0,
-                                score,
-                                source: 'lastfm'
-                            });
+                        // Deezer's results, in Deezer's own order of relevance
+                        deezerItems.forEach((item, i) => {
+                            const artistName = (item.artist && item.artist.name) || '';
+                            if (!item.md5_image || !item.title || !artistName) return;
+                            const key = `deezer-${item.id}`;
+                            // The same album with a different cover stays, since the cover is the point of a chart
+                            const coverKey = `${normKey(item.title, artistName)}|${item.md5_image}`;
+                            if (seen.has(key) || seen.has(coverKey)) return;
+                            seen.add(key);
+                            seen.add(coverKey);
+                            let score = matchScore(item.title, artistName);
+                            if (score === null) return;
+                            seen.add(normKey(item.title, artistName));
+                            score += (kindScore[item.record_type] ?? -20) + Math.max(0, 40 - i * 2) + 10;
+                            scored.push({ id: key, deezerId: item.id, title: item.title, artist: artistName, image: deezerCover(item), year: 0, score, source: 'deezer' });
+                        });
+
+                        // Apple's results that Deezer doesn't have
+                        const appleRank = new Map(appleResults(byAlbum).map((r, i) => [r.collectionId, i]));
+                        for (const item of itunesItems) {
+                            const key = `itunes-${item.collectionId}`;
+                            if (seen.has(key) || !item.artworkUrl100 || !item.collectionName || !item.artistName) continue;
+                            seen.add(key);
+                            const normDedupKey = normKey(item.collectionName, item.artistName);
+                            if (seen.has(normDedupKey)) continue;
+                            seen.add(normDedupKey);
+                            const year = item.releaseDate ? new Date(item.releaseDate).getFullYear() : 0;
+                            if (searchYear && year && year !== searchYear) continue;
+                            let score = matchScore(item.collectionName, item.artistName);
+                            if (score === null) continue;
+                            // Apple marks every release "Album", so go by the title and size
+                            const tracks = item.trackCount || 0;
+                            const kind = / - single$/i.test(item.collectionName) || (tracks && tracks <= 3) ? 'single' : / - ep$/i.test(item.collectionName) || (tracks && tracks <= 6) ? 'ep' : 'album';
+                            score += kindScore[kind];
+                            if (appleRank.has(item.collectionId)) score += Math.max(0, 40 - appleRank.get(item.collectionId) * 2);
+                            // Below Deezer's matches when Deezer worked, since Apple is the fallback
+                            if (deezerWorked) score -= 30;
+                            scored.push({ id: key, title: item.collectionName, artist: item.artistName, image: appleCover(item.artworkUrl100), year, score, source: 'itunes' });
+                        }
+
+                        if (searchYear) {
+                            // Deezer's search has no years, so they're looked up for the best 40 of its matches.
+                            // Deezer results whose year couldn't be checked are left out.
+                            const need = scored.filter(r => r.source === 'deezer').sort((a, b) => b.score - a.score).slice(0, 40);
+                            const years = await Promise.all(need.map(r => deezerYear(r.deezerId)));
+                            need.forEach((r, i) => { r.year = years[i]; r.yearChecked = true; });
+                            scored = scored.filter(r => (r.source !== 'deezer' || r.yearChecked) && !(r.year && r.year !== searchYear));
                         }
 
                         results = scored.sort((a, b) => b.score - a.score);
@@ -1857,7 +1898,7 @@
                 } finally {
                     setLoading(false);
                 }
-            }, [searchMode, advSearch, normalizeString, searchLastFm]);
+            }, [searchMode, advSearch, normalizeString]);
 
             // Track current drag Y for scroll loop — updated on every dragover
             const dragYRef = useRef(null);
@@ -3406,12 +3447,20 @@
                                                                         onClick={() => loadArtistCatalog(artist)}
                                                                         className="w-full bg-white/10 hover:bg-white/20 rounded-lg px-3 py-2.5 flex items-center gap-3 border border-white/10 transition-all text-left"
                                                                     >
-                                                                        <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center flex-none text-white font-bold text-sm">
-                                                                            {artist.name.charAt(0).toUpperCase()}
-                                                                        </div>
+                                                                        {artist.picture ? (
+                                                                            <img src={artist.picture} alt="" className="w-8 h-8 rounded-full object-cover flex-none" loading="lazy" />
+                                                                        ) : (
+                                                                            <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center flex-none text-white font-bold text-sm">
+                                                                                {artist.name.charAt(0).toUpperCase()}
+                                                                            </div>
+                                                                        )}
                                                                         <div className="flex-1 min-w-0">
                                                                             <p className="text-white text-sm font-medium truncate">{artist.name}</p>
-                                                                            {artist.genre && <p className="text-gray-400 text-xs truncate">{artist.genre}</p>}
+                                                                            {artist.genre ? (
+                                                                                <p className="text-gray-400 text-xs truncate">{artist.genre}</p>
+                                                                            ) : artist.releases ? (
+                                                                                <p className="text-gray-400 text-xs truncate">{artist.releases} release{artist.releases !== 1 ? 's' : ''}</p>
+                                                                            ) : null}
                                                                         </div>
                                                                         <ArrowRight className="w-4 h-4 text-white/40 flex-none" />
                                                                     </button>
@@ -4125,7 +4174,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from iTunes and Last.fm, with duplicates merged and missing covers filtered out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.">Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.</p>
+                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from Deezer, with Apple Music filling in anything Deezer doesn't have. Duplicates are merged and albums without covers are left out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from Deezer, with Apple Music filling in anything Deezer doesn't have. Duplicates are merged and albums without covers are left out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.">Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.</p>
                             </div>
                         </div>
                         <div data-help-section="dragging" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
