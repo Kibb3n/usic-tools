@@ -140,6 +140,12 @@ animation: slideIn 0.3s ease-out;
 .notification-exit {
 animation: slideOut 0.3s ease-out;
 }
+
+/* Pick cards zoom on hover only with a mouse; on touch screens the hover sticks after a tap */
+.pick-card { transition: transform 0.3s; }
+@media (hover: hover) and (pointer: fine) {
+.pick-card:hover { transform: scale(1.05); }
+}
 </style>
     <script>
         // Missing album art: swap the browser's broken-image icon for a quiet placeholder.
@@ -284,6 +290,12 @@ const Search = ({ className }) => (
 const ArrowLeft = ({ className }) => (
 <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+</svg>
+);
+
+const ArrowRight = ({ className }) => (
+<svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
 </svg>
 );
 
@@ -3783,32 +3795,41 @@ Pick your favourite
 </h2>
 
 <div className="grid md:grid-cols-2 gap-4 sm:gap-6 mb-6">
-{currentPair.map((songIdx) => {
+{currentPair.map((songIdx, side) => {
 const song = state.songData[songIdx];
+const KeyArrow = side === 0 ? ArrowLeft : ArrowRight;
 return (
 <div
 key={songIdx}
-className="relative rounded-2xl shadow-xl transition-transform duration-300 hover:scale-105"
+className="pick-card relative rounded-2xl shadow-xl"
 onContextMenu={(e) => handleRightClick(e, songIdx)}
 >
 <button
 onClick={() => handlePreference(songIdx)}
 aria-label={`Pick ${state.songs[songIdx]}`}
+aria-keyshortcuts={side === 0 ? 'ArrowLeft 1' : 'ArrowRight 2'}
 className="absolute inset-0 w-full h-full bg-white/10 hover:bg-white/20 rounded-2xl border border-white/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
 />
+<span className={`pick-key hidden md:flex absolute top-4 ${side === 0 ? 'left-4' : 'right-4'} w-9 h-9 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white/70 pointer-events-none`} aria-hidden="true">
+<KeyArrow className="w-5 h-5" />
+</span>
 <div className="relative flex flex-col items-center gap-3 sm:gap-5 p-5 sm:p-10 pointer-events-none">
+<div className="pick-cover w-24 h-24 sm:w-32 sm:h-32 flex-none flex items-center justify-center">
 {song?.artwork ? (
-<img src={song.artwork} alt="" className="w-24 h-24 sm:w-32 sm:h-32 rounded-lg" />
+<img src={song.artwork} alt="" className="w-full h-full rounded-lg object-cover" />
 ) : (
 <Music className="w-16 h-16 sm:w-20 sm:h-20 text-white" />
 )}
-<p className="text-white text-xl sm:text-2xl font-semibold text-center">
+</div>
+<div className="pick-title w-full h-[5.25rem] sm:h-24 flex items-center justify-center">
+<p className="text-white text-xl sm:text-2xl font-semibold text-center line-clamp-3 break-words" title={state.songs[songIdx]}>
 {state.songs[songIdx]}
 </p>
-{song?.previewUrl && (
+</div>
+{song?.previewUrl ? (
 <button
 onClick={() => toggleAudio(songIdx)}
-className="pointer-events-auto px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-lg flex items-center gap-2 transition-colors"
+className="pointer-events-auto h-10 px-4 bg-white/20 hover:bg-white/30 text-white rounded-lg flex items-center gap-2 transition-colors"
 >
 {playingAudio.index === songIdx ? (
 <>
@@ -3822,6 +3843,8 @@ Preview
 </>
 )}
 </button>
+) : (
+<div className="h-10" aria-hidden="true" />
 )}
 </div>
 </div>
@@ -3840,17 +3863,12 @@ Undo
 </button>
 <button
 onClick={handleUnsure}
-title="Can't decide? Skip this pair and the order is worked out from your other picks"
 className="flex-1 px-6 py-3 bg-white/5 hover:bg-white/10 text-white rounded-xl font-semibold flex items-center justify-center gap-2 border border-white/20"
 >
 <HelpCircle className="w-5 h-5" />
 Skip
 </button>
 </div>
-<p className="text-white/50 text-xs text-center mt-3">
-Can't decide? Skip leaves this pair out and works out the order from your other picks.
-<span className="hidden md:inline"> Keys: ← or 1 picks the left song, → or 2 the right, Ctrl+Z undoes.</span>
-</p>
 
 <button
 onClick={() => setShowProgress(true)}
