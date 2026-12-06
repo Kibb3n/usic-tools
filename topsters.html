@@ -566,24 +566,117 @@
         );
 
         // Helper for iTunes API
-        const jsonpRequest = (url) => {
-            return new Promise((resolve, reject) => {
-                const callbackName = 'jsonp_callback_' + Math.round(100000 * Math.random());
-                window[callbackName] = (data) => {
-                    delete window[callbackName];
-                    document.body.removeChild(script);
-                    resolve(data);
-                };
-                const script = document.createElement('script');
-                script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
-                script.onerror = () => {
-                    delete window[callbackName];
-                    document.body.removeChild(script);
-                    reject(new Error('JSONP request failed'));
-                };
-                document.body.appendChild(script);
-            });
+        // ── Apple requests ── shared by every tool page; keep the copies identical ──
+        // Apple's search API over JSONP. Gives up after 15 seconds, so a stalled request can't leave a page loading forever.
+        let jsonpCount = 0;
+        const jsonpRequest = (url, timeoutMs = 15000) => new Promise((resolve, reject) => {
+            const callbackName = 'jsonp_cb_' + Date.now().toString(36) + '_' + (jsonpCount++);
+            const script = document.createElement('script');
+            let timer = null;
+            const finish = () => {
+                clearTimeout(timer);
+                script.remove();
+                // A reply that turns up after the timeout lands here harmlessly
+                window[callbackName] = () => { delete window[callbackName]; };
+            };
+            window[callbackName] = (data) => { finish(); delete window[callbackName]; resolve(data); };
+            script.onerror = () => { finish(); delete window[callbackName]; reject(new Error('Apple request failed')); };
+            timer = setTimeout(() => { finish(); reject(new Error('Apple request timed out')); }, timeoutMs);
+            script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
+            document.body.appendChild(script);
+        });
+
+        // ── Cover colours ── shared by every tool page; keep the copies identical ──
+        // The background's two colours come from the album covers in play. Each cover gives its most prominent strong
+        // colour, or its average when it has none (a black-and-white photo stays grey), kept bright enough to show on the
+        // black page. Bandcamp's image server doesn't let pages read its pixels, so those covers go through our
+        // /api/bandcamp-image function.
+        const coverColourCache = new Map();
+        const readableCoverUrl = (url) => (/^https:\/\/([a-z0-9-]+\.)*bcbits\.com\//i.test(url)
+            // Size 7 is a 150px copy, plenty for picking a colour
+            ? '/api/bandcamp-image?url=' + encodeURIComponent(url.replace(/_\d+\.(jpg|png)$/i, '_7.jpg'))
+            : url);
+        // Keeps the hue, sets the lightness between 38% and 62%, and returns rgb()
+        const liftColour = (r, g, b) => {
+            r /= 255; g /= 255; b /= 255;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h = 0, s = 0;
+            const l = (max + min) / 2;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                h = (max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
+            }
+            const L = Math.min(0.62, Math.max(0.38, l));
+            const q = L < 0.5 ? L * (1 + s) : L + s - L * s, p = 2 * L - q;
+            const channel = (t) => {
+                t = (t + 1) % 1;
+                const v = t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+                return Math.round(v * 255);
+            };
+            return `rgb(${channel(h + 1 / 3)}, ${channel(h)}, ${channel(h - 1 / 3)})`;
         };
+        // The colour a cover stands for, as rgb(); null if it can't be read
+        const coverColour = (url) => {
+            if (!url) return Promise.resolve(null);
+            if (!coverColourCache.has(url)) coverColourCache.set(url, new Promise((resolve) => {
+                const img = document.createElement('img');
+                img.crossOrigin = 'anonymous';
+                const timer = setTimeout(() => resolve(null), 10000);
+                img.onload = () => {
+                    clearTimeout(timer);
+                    try {
+                        const size = 48;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, size, size);
+                        const d = ctx.getImageData(0, 0, size, size).data;
+                        const bins = Array.from({ length: 36 }, () => ({ n: 0, w: 0, r: 0, g: 0, b: 0 }));
+                        let r = 0, g = 0, b = 0;
+                        for (let i = 0; i < d.length; i += 4) {
+                            const R = d[i], G = d[i + 1], B = d[i + 2];
+                            r += R; g += G; b += B;
+                            const max = Math.max(R, G, B), c = max - Math.min(R, G, B);
+                            if (max < 50 || c < 40) continue; // too dark or too grey to count as a colour
+                            const hue = max === R ? ((G - B) / c + 6) % 6 : max === G ? (B - R) / c + 2 : (R - G) / c + 4;
+                            const bin = bins[Math.floor(hue * 6) % 36];
+                            bin.n++; bin.w += (c / 255) * (max / 255); bin.r += R; bin.g += G; bin.b += B;
+                        }
+                        const pixels = d.length / 4;
+                        // Neighbouring hues count together, so one colour isn't split between two bins
+                        let best = null, bestScore = 0;
+                        bins.forEach((x, i) => {
+                            const score = x.w + 0.5 * (bins[(i + 35) % 36].w + bins[(i + 1) % 36].w);
+                            if (x.n && score > bestScore) { bestScore = score; best = x; }
+                        });
+                        // A strong colour has to cover a few percent of the cover to stand for it
+                        if (best && best.n >= pixels * 0.04) resolve(liftColour(best.r / best.n, best.g / best.n, best.b / best.n));
+                        else resolve(liftColour(r / pixels, g / pixels, b / pixels));
+                    } catch (e) {
+                        resolve(null);
+                    }
+                };
+                img.onerror = () => { clearTimeout(timer); resolve(null); };
+                img.src = readableCoverUrl(url);
+            }));
+            return coverColourCache.get(url);
+        };
+        // Two background colours from a list of covers (or ready-made colours), using the first that can be read.
+        // Resolves to null when none can.
+        const coverPair = async (sources) => {
+            const colours = [];
+            for (const src of [...new Set(sources.filter(Boolean))].slice(0, 8)) {
+                const colour = /^(#|rgb|hsl)/i.test(src) ? src : await coverColour(src);
+                if (colour && !colours.includes(colour)) colours.push(colour);
+                if (colours.length === 2) break;
+            }
+            if (!colours.length) return null;
+            return colours.length === 1 ? [colours[0], colours[0]] : colours;
+        };
+
+        // Background for an empty chart
+        const EMPTY_BG = ['#0d0d1a', '#0a1520'];
 
         function AnimatedBackground({ colors }) {
             return (
@@ -830,7 +923,7 @@
             const [draggedItem, setDraggedItem] = useState(null);
             const [draggedFrom, setDraggedFrom] = useState(null);
             const [dragOverIndex, setDragOverIndex] = useState(null);
-            const [bgColors, setBgColors] = useState(['#ff0080', '#7928ca']);
+            const [bgColors, setBgColors] = useState(EMPTY_BG);
             const [history, setHistory] = useState([]);
             const [future, setFuture] = useState([]);
             const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false);
@@ -898,90 +991,30 @@
                 [searchResults, searchPage]
             );
 
-            // ── Background colour derivation ──────────────────────────────────────
-            // iTunes CDN always taints the canvas, so pixel-reading is impossible in practice.
-            // Instead we derive rich, album-art-feeling colours from the iTunes artwork URL,
-            // which encodes meaningful unique IDs per album.  We use multiple hash passes to
-            // build a proper HSL palette that feels genuinely tied to the album.
+            // ── Background ──────────────────────────────────────
+            // The background comes from the chart's covers: the album you placed most recently, then the chart's top
+            // album (the next one along when they're the same). A chart that's just been opened uses its top two.
+            const prevChartIdsRef = useRef(null);
+            const lastPlacedRef = useRef(null);
             useEffect(() => {
-                const albums = layout === 'aboutYou'
+                const albums = (layout === 'aboutYou'
                     ? aboutYouGrid.filter(cell => cell?.album).map(cell => cell.album)
-                    : grid.filter(Boolean);
-
-                if (albums.length === 0) {
-                    setBgColors(['#0d0d1a', '#0a1520']);
-                    return;
+                    : grid.filter(Boolean)).filter(album => album.image);
+                const ids = albums.map(album => album.id);
+                const before = prevChartIdsRef.current;
+                if (before) {
+                    const added = ids.filter(id => !before.includes(id));
+                    if (added.length === 1) lastPlacedRef.current = added[0];
+                    else if (added.length > 1) lastPlacedRef.current = null;
                 }
-
-                // FNV-1a hash — deterministic, well-distributed
-                const fnv = (str) => {
-                    let h = 2166136261 >>> 0;
-                    for (let i = 0; i < str.length; i++) {
-                        h ^= str.charCodeAt(i);
-                        h = Math.imul(h, 16777619) >>> 0;
-                    }
-                    return h;
-                };
-
-                // Extract the most unique part of the iTunes image URL (the long numeric segment)
-                // then blend it with artist/title for a richer, more stable colour fingerprint
-                const albumFingerprint = (album) => {
-                    const urlNum = (album.image || '').match(/\/(\d{7,})\//);
-                    const urlSeed = urlNum ? urlNum[1] : '';
-                    const artistSeed = album.artist || '';
-                    const titleSeed = album.title || '';
-                    // Three independent hashes give us hue, saturation-shift, lightness-shift
-                    const h1 = fnv(urlSeed + artistSeed);
-                    const h2 = fnv(titleSeed + urlSeed);
-                    const h3 = fnv(artistSeed + titleSeed + 'lum');
-                    return {
-                        hue: h1 % 360,
-                        sat: 60 + (h2 % 25),   // 60–84 — always vivid
-                        lum: 12 + (h3 % 10),   // 12–21 — always dark
-                    };
-                };
-
-                // Sample up to 8 albums spread across the grid for diversity
-                const step = Math.max(1, Math.floor(albums.length / 8));
-                const fingerprints = [];
-                for (let i = 0; i < albums.length && fingerprints.length < 8; i += step) {
-                    fingerprints.push(albumFingerprint(albums[i]));
-                }
-
-                // Average the hues with circular mean to avoid wrapping artefacts
-                const circMean = (hues) => {
-                    let sinSum = 0, cosSum = 0;
-                    hues.forEach(h => {
-                        sinSum += Math.sin(h * Math.PI / 180);
-                        cosSum += Math.cos(h * Math.PI / 180);
-                    });
-                    return (Math.atan2(sinSum / hues.length, cosSum / hues.length) * 180 / Math.PI + 360) % 360;
-                };
-
-                // Split fingerprints into two hue clusters (maximally separated)
-                const sortedByHue = [...fingerprints].sort((a, b) => a.hue - b.hue);
-                let maxGap = 0, splitAt = 0;
-                for (let i = 0; i < sortedByHue.length; i++) {
-                    const next = (i + 1) % sortedByHue.length;
-                    const gap = ((sortedByHue[next].hue - sortedByHue[i].hue + 360) % 360);
-                    if (gap > maxGap) { maxGap = gap; splitAt = i; }
-                }
-
-                const cluster1 = sortedByHue.slice(0, splitAt + 1);
-                const cluster2 = sortedByHue.slice(splitAt + 1);
-                if (cluster2.length === 0) cluster2.push({ hue: (cluster1[0].hue + 160) % 360, sat: cluster1[0].sat, lum: cluster1[0].lum });
-
-                const hue1 = Math.round(circMean(cluster1.map(f => f.hue)));
-                const hue2 = Math.round(circMean(cluster2.map(f => f.hue)));
-                const sat1 = Math.round(cluster1.reduce((s, f) => s + f.sat, 0) / cluster1.length);
-                const sat2 = Math.round(cluster2.reduce((s, f) => s + f.sat, 0) / cluster2.length);
-                const lum1 = Math.round(cluster1.reduce((s, f) => s + f.lum, 0) / cluster1.length);
-                const lum2 = Math.round(cluster2.reduce((s, f) => s + f.lum, 0) / cluster2.length);
-
-                setBgColors([
-                    `hsl(${hue1}, ${sat1}%, ${lum1}%)`,
-                    `hsl(${hue2}, ${sat2}%, ${lum2}%)`,
-                ]);
+                if (!ids.includes(lastPlacedRef.current)) lastPlacedRef.current = null;
+                prevChartIdsRef.current = ids;
+                if (!albums.length) { setBgColors(EMPTY_BG); return; }
+                const recent = albums.find(album => album.id === lastPlacedRef.current);
+                const ordered = recent ? [recent, ...albums.filter(album => album !== recent)] : albums;
+                let cancelled = false;
+                coverPair(ordered.map(album => album.image)).then(pair => { if (!cancelled) setBgColors(pair || EMPTY_BG); });
+                return () => { cancelled = true; };
             }, [grid, aboutYouGrid, layout]);
 
             // Load from localStorage on mount

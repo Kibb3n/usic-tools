@@ -544,14 +544,114 @@
         const Layers = ({ className }) => <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" /></svg>;
         const Pin = ({ className, filled }) => <svg className={className} fill={filled ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></svg>;
 
-        const jsonpRequest = (url) => new Promise((resolve, reject) => {
-            const cbName = 'jsonp_' + Math.round(1e6 * Math.random());
-            window[cbName] = (data) => { delete window[cbName]; document.body.removeChild(script); resolve(data); };
+        // ── Apple requests ── shared by every tool page; keep the copies identical ──
+        // Apple's search API over JSONP. Gives up after 15 seconds, so a stalled request can't leave a page loading forever.
+        let jsonpCount = 0;
+        const jsonpRequest = (url, timeoutMs = 15000) => new Promise((resolve, reject) => {
+            const callbackName = 'jsonp_cb_' + Date.now().toString(36) + '_' + (jsonpCount++);
             const script = document.createElement('script');
-            script.src = url + (url.includes('?') ? '&' : '?') + 'callback=' + cbName;
-            script.onerror = () => { delete window[cbName]; document.body.removeChild(script); reject(new Error('JSONP failed')); };
+            let timer = null;
+            const finish = () => {
+                clearTimeout(timer);
+                script.remove();
+                // A reply that turns up after the timeout lands here harmlessly
+                window[callbackName] = () => { delete window[callbackName]; };
+            };
+            window[callbackName] = (data) => { finish(); delete window[callbackName]; resolve(data); };
+            script.onerror = () => { finish(); delete window[callbackName]; reject(new Error('Apple request failed')); };
+            timer = setTimeout(() => { finish(); reject(new Error('Apple request timed out')); }, timeoutMs);
+            script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
             document.body.appendChild(script);
         });
+
+        // ── Cover colours ── shared by every tool page; keep the copies identical ──
+        // The background's two colours come from the album covers in play. Each cover gives its most prominent strong
+        // colour, or its average when it has none (a black-and-white photo stays grey), kept bright enough to show on the
+        // black page. Bandcamp's image server doesn't let pages read its pixels, so those covers go through our
+        // /api/bandcamp-image function.
+        const coverColourCache = new Map();
+        const readableCoverUrl = (url) => (/^https:\/\/([a-z0-9-]+\.)*bcbits\.com\//i.test(url)
+            // Size 7 is a 150px copy, plenty for picking a colour
+            ? '/api/bandcamp-image?url=' + encodeURIComponent(url.replace(/_\d+\.(jpg|png)$/i, '_7.jpg'))
+            : url);
+        // Keeps the hue, sets the lightness between 38% and 62%, and returns rgb()
+        const liftColour = (r, g, b) => {
+            r /= 255; g /= 255; b /= 255;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h = 0, s = 0;
+            const l = (max + min) / 2;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                h = (max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
+            }
+            const L = Math.min(0.62, Math.max(0.38, l));
+            const q = L < 0.5 ? L * (1 + s) : L + s - L * s, p = 2 * L - q;
+            const channel = (t) => {
+                t = (t + 1) % 1;
+                const v = t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+                return Math.round(v * 255);
+            };
+            return `rgb(${channel(h + 1 / 3)}, ${channel(h)}, ${channel(h - 1 / 3)})`;
+        };
+        // The colour a cover stands for, as rgb(); null if it can't be read
+        const coverColour = (url) => {
+            if (!url) return Promise.resolve(null);
+            if (!coverColourCache.has(url)) coverColourCache.set(url, new Promise((resolve) => {
+                const img = document.createElement('img');
+                img.crossOrigin = 'anonymous';
+                const timer = setTimeout(() => resolve(null), 10000);
+                img.onload = () => {
+                    clearTimeout(timer);
+                    try {
+                        const size = 48;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, size, size);
+                        const d = ctx.getImageData(0, 0, size, size).data;
+                        const bins = Array.from({ length: 36 }, () => ({ n: 0, w: 0, r: 0, g: 0, b: 0 }));
+                        let r = 0, g = 0, b = 0;
+                        for (let i = 0; i < d.length; i += 4) {
+                            const R = d[i], G = d[i + 1], B = d[i + 2];
+                            r += R; g += G; b += B;
+                            const max = Math.max(R, G, B), c = max - Math.min(R, G, B);
+                            if (max < 50 || c < 40) continue; // too dark or too grey to count as a colour
+                            const hue = max === R ? ((G - B) / c + 6) % 6 : max === G ? (B - R) / c + 2 : (R - G) / c + 4;
+                            const bin = bins[Math.floor(hue * 6) % 36];
+                            bin.n++; bin.w += (c / 255) * (max / 255); bin.r += R; bin.g += G; bin.b += B;
+                        }
+                        const pixels = d.length / 4;
+                        // Neighbouring hues count together, so one colour isn't split between two bins
+                        let best = null, bestScore = 0;
+                        bins.forEach((x, i) => {
+                            const score = x.w + 0.5 * (bins[(i + 35) % 36].w + bins[(i + 1) % 36].w);
+                            if (x.n && score > bestScore) { bestScore = score; best = x; }
+                        });
+                        // A strong colour has to cover a few percent of the cover to stand for it
+                        if (best && best.n >= pixels * 0.04) resolve(liftColour(best.r / best.n, best.g / best.n, best.b / best.n));
+                        else resolve(liftColour(r / pixels, g / pixels, b / pixels));
+                    } catch (e) {
+                        resolve(null);
+                    }
+                };
+                img.onerror = () => { clearTimeout(timer); resolve(null); };
+                img.src = readableCoverUrl(url);
+            }));
+            return coverColourCache.get(url);
+        };
+        // Two background colours from a list of covers (or ready-made colours), using the first that can be read.
+        // Resolves to null when none can.
+        const coverPair = async (sources) => {
+            const colours = [];
+            for (const src of [...new Set(sources.filter(Boolean))].slice(0, 8)) {
+                const colour = /^(#|rgb|hsl)/i.test(src) ? src : await coverColour(src);
+                if (colour && !colours.includes(colour)) colours.push(colour);
+                if (colours.length === 2) break;
+            }
+            if (!colours.length) return null;
+            return colours.length === 1 ? [colours[0], colours[0]] : colours;
+        };
 
         const normalizeString = (str) => str.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -1267,30 +1367,31 @@
                 if (editingTitle && titleInputRef.current) { titleInputRef.current.focus(); titleInputRef.current.select(); }
             }, [editingTitle]);
 
+            // The background comes from the list's covers: the item you placed most recently, then the top-ranked item
+            // (the next one down when they're the same). A list that's just been opened uses its top two.
+            const prevPlacesRef = useRef(null);
+            const lastPlacedRef = useRef(null);
             useEffect(() => {
-                const allItems = Object.values(tiers).flat().filter(Boolean);
-                if (allItems.length === 0) { setBgHasItems(false); return; }
+                const order = [...tierNames.filter(name => tiers[name]), ...Object.keys(tiers).filter(k => k !== 'unranked' && !tierNames.includes(k)), 'unranked'];
+                const placed = order.flatMap(tier => (tiers[tier] || []).filter(Boolean).map(item => ({ item, tier })));
+                if (placed.length === 0) { setBgHasItems(false); prevPlacesRef.current = new Map(); return; }
                 setBgHasItems(true);
-                const extract = async () => {
-                    const colors = [];
-                    for (const item of allItems.slice(-2)) {
-                        try {
-                            if (item.custom) { colors.push(item.color); continue; }
-                            const img = new Image(); img.crossOrigin = 'Anonymous'; img.src = item.image;
-                            await new Promise((res, rej) => { img.onload = res; img.onerror = rej; setTimeout(rej, 3000); });
-                            const c = document.createElement('canvas'); c.width = 50; c.height = 50;
-                            const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 50, 50);
-                            const d = ctx.getImageData(0, 0, 50, 50).data;
-                            let r = 0, g = 0, b = 0;
-                            for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
-                            const n = d.length / 4;
-                            colors.push(`rgb(${Math.floor(r / n)},${Math.floor(g / n)},${Math.floor(b / n)})`);
-                        } catch (e) { }
-                    }
-                    if (colors.length > 0) { if (colors.length === 1) colors.push(colors[0]); setBgColors(colors); }
-                };
-                extract();
-            }, [tiers]);
+                const places = new Map(placed.map(({ item, tier }) => [item.id, tier]));
+                const before = prevPlacesRef.current;
+                if (before) {
+                    const moved = [...places].filter(([id, tier]) => before.get(id) !== tier).map(([id]) => id);
+                    if (moved.length === 1) lastPlacedRef.current = moved[0];
+                    else if (moved.length > 1) lastPlacedRef.current = null;
+                }
+                if (!places.has(lastPlacedRef.current)) lastPlacedRef.current = null;
+                prevPlacesRef.current = places;
+                const items = placed.map(p => p.item);
+                const recent = items.find(item => item.id === lastPlacedRef.current);
+                const ordered = recent ? [recent, ...items.filter(item => item !== recent)] : items;
+                let cancelled = false;
+                coverPair(ordered.map(item => (item.custom ? item.color : item.image))).then(pair => { if (!cancelled && pair) setBgColors(pair); });
+                return () => { cancelled = true; };
+            }, [tiers, tierNames]);
 
             const searchAlbums = useCallback(async () => {
                 if (!searchQuery.trim()) {

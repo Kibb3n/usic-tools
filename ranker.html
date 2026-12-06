@@ -287,6 +287,13 @@ const ArrowLeft = ({ className }) => (
 </svg>
 );
 
+// The tick on a selected album tile
+const SelectedTick = () => (
+<span className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-white text-black flex items-center justify-center shadow-lg" aria-hidden="true">
+<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>
+</span>
+);
+
 const ChevronRight = ({ className }) => (
 <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -479,24 +486,114 @@ if (title && artist && title.endsWith(', by ' + artist)) return title.slice(0, -
 return title;
 };
 
-const jsonpRequest = (url) => {
-return new Promise((resolve, reject) => {
-const callbackName = 'jsonp_callback_' + Math.round(100000 * Math.random());
-window[callbackName] = (data) => {
-delete window[callbackName];
-document.body.removeChild(script);
-resolve(data);
-};
-const script = document.createElement('script');
-script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
-script.onerror = () => {
-delete window[callbackName];
-document.body.removeChild(script);
-reject(new Error('JSONP request failed'));
-};
-document.body.appendChild(script);
-});
-};
+        // ── Apple requests ── shared by every tool page; keep the copies identical ──
+        // Apple's search API over JSONP. Gives up after 15 seconds, so a stalled request can't leave a page loading forever.
+        let jsonpCount = 0;
+        const jsonpRequest = (url, timeoutMs = 15000) => new Promise((resolve, reject) => {
+            const callbackName = 'jsonp_cb_' + Date.now().toString(36) + '_' + (jsonpCount++);
+            const script = document.createElement('script');
+            let timer = null;
+            const finish = () => {
+                clearTimeout(timer);
+                script.remove();
+                // A reply that turns up after the timeout lands here harmlessly
+                window[callbackName] = () => { delete window[callbackName]; };
+            };
+            window[callbackName] = (data) => { finish(); delete window[callbackName]; resolve(data); };
+            script.onerror = () => { finish(); delete window[callbackName]; reject(new Error('Apple request failed')); };
+            timer = setTimeout(() => { finish(); reject(new Error('Apple request timed out')); }, timeoutMs);
+            script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
+            document.body.appendChild(script);
+        });
+
+        // ── Cover colours ── shared by every tool page; keep the copies identical ──
+        // The background's two colours come from the album covers in play. Each cover gives its most prominent strong
+        // colour, or its average when it has none (a black-and-white photo stays grey), kept bright enough to show on the
+        // black page. Bandcamp's image server doesn't let pages read its pixels, so those covers go through our
+        // /api/bandcamp-image function.
+        const coverColourCache = new Map();
+        const readableCoverUrl = (url) => (/^https:\/\/([a-z0-9-]+\.)*bcbits\.com\//i.test(url)
+            // Size 7 is a 150px copy, plenty for picking a colour
+            ? '/api/bandcamp-image?url=' + encodeURIComponent(url.replace(/_\d+\.(jpg|png)$/i, '_7.jpg'))
+            : url);
+        // Keeps the hue, sets the lightness between 38% and 62%, and returns rgb()
+        const liftColour = (r, g, b) => {
+            r /= 255; g /= 255; b /= 255;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h = 0, s = 0;
+            const l = (max + min) / 2;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                h = (max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
+            }
+            const L = Math.min(0.62, Math.max(0.38, l));
+            const q = L < 0.5 ? L * (1 + s) : L + s - L * s, p = 2 * L - q;
+            const channel = (t) => {
+                t = (t + 1) % 1;
+                const v = t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+                return Math.round(v * 255);
+            };
+            return `rgb(${channel(h + 1 / 3)}, ${channel(h)}, ${channel(h - 1 / 3)})`;
+        };
+        // The colour a cover stands for, as rgb(); null if it can't be read
+        const coverColour = (url) => {
+            if (!url) return Promise.resolve(null);
+            if (!coverColourCache.has(url)) coverColourCache.set(url, new Promise((resolve) => {
+                const img = document.createElement('img');
+                img.crossOrigin = 'anonymous';
+                const timer = setTimeout(() => resolve(null), 10000);
+                img.onload = () => {
+                    clearTimeout(timer);
+                    try {
+                        const size = 48;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, size, size);
+                        const d = ctx.getImageData(0, 0, size, size).data;
+                        const bins = Array.from({ length: 36 }, () => ({ n: 0, w: 0, r: 0, g: 0, b: 0 }));
+                        let r = 0, g = 0, b = 0;
+                        for (let i = 0; i < d.length; i += 4) {
+                            const R = d[i], G = d[i + 1], B = d[i + 2];
+                            r += R; g += G; b += B;
+                            const max = Math.max(R, G, B), c = max - Math.min(R, G, B);
+                            if (max < 50 || c < 40) continue; // too dark or too grey to count as a colour
+                            const hue = max === R ? ((G - B) / c + 6) % 6 : max === G ? (B - R) / c + 2 : (R - G) / c + 4;
+                            const bin = bins[Math.floor(hue * 6) % 36];
+                            bin.n++; bin.w += (c / 255) * (max / 255); bin.r += R; bin.g += G; bin.b += B;
+                        }
+                        const pixels = d.length / 4;
+                        // Neighbouring hues count together, so one colour isn't split between two bins
+                        let best = null, bestScore = 0;
+                        bins.forEach((x, i) => {
+                            const score = x.w + 0.5 * (bins[(i + 35) % 36].w + bins[(i + 1) % 36].w);
+                            if (x.n && score > bestScore) { bestScore = score; best = x; }
+                        });
+                        // A strong colour has to cover a few percent of the cover to stand for it
+                        if (best && best.n >= pixels * 0.04) resolve(liftColour(best.r / best.n, best.g / best.n, best.b / best.n));
+                        else resolve(liftColour(r / pixels, g / pixels, b / pixels));
+                    } catch (e) {
+                        resolve(null);
+                    }
+                };
+                img.onerror = () => { clearTimeout(timer); resolve(null); };
+                img.src = readableCoverUrl(url);
+            }));
+            return coverColourCache.get(url);
+        };
+        // Two background colours from a list of covers (or ready-made colours), using the first that can be read.
+        // Resolves to null when none can.
+        const coverPair = async (sources) => {
+            const colours = [];
+            for (const src of [...new Set(sources.filter(Boolean))].slice(0, 8)) {
+                const colour = /^(#|rgb|hsl)/i.test(src) ? src : await coverColour(src);
+                if (colour && !colours.includes(colour)) colours.push(colour);
+                if (colours.length === 2) break;
+            }
+            if (!colours.length) return null;
+            return colours.length === 1 ? [colours[0], colours[0]] : colours;
+        };
 
         // ── RYM import (experimental) ── shared by ranker.html and guesser.html; keep the copies identical ──
         // rym.js (loaded in <head>) matches an imported RateYourMusic file with Apple Music in the background
@@ -544,23 +641,29 @@ document.body.appendChild(script);
 // count as one album, and versions of one song ("Airbag (Remastered)", live takes...) as one song.
 const MIN_ALBUM_TRACKS = 6;
 const catNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’‘`]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy)\b/i;
+const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy|soundtrack|motion picture|original score)\b/i;
 const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|mix|remix|instrumental|a ?cappella|acapella|demo|acoustic|explicit|clean|feat|ft|featuring|session|take)\b/i;
-const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album)\b/i;
+const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album|reconfigured|reworked|reimagined)\b/i;
+// Live recordings ("I Might Be Wrong (Live)", "Live at Wembley", "Alive 2007") but not "Live Through This"
+const LIVE_RELEASE = /\blive (at|from|in|on|recordings?|sessions?|tour)\b|[(\[][^)\]]*\blive\b[^)\]]*[)\]]|\s?[-–—:]\s.*\blive\b|\bunplugged\b|\bin concert\b|\balive (19|20)\d\d\b|\bsessions\b/i;
+// Best-ofs and box sets ("Musique, Vol. 1 (1993-2005)", "OKNOTOK 1997 2017"), bonus discs and playlists
+const COMPILATION = /\b(greatest hits|best of|the singles|collection|anthology|essentials?|rarities|b-?sides|hits|playlist)\b|\b(19|20)\d\d[\s\-–]+(19|20)\d\d\b|\bdis[ck] ?\d\b|\bthe (early|later) years\b/i;
 // Drops "(Deluxe Edition)", "[Remastered 2011]", " - Live" and the like when they only describe the version
 const stripVersionTags = (title, words) => (title || '')
     .replace(/\s*[(\[]([^)\]]*)[)\]]/g, (m, inner) => (words.test(inner) || /^with\s/i.test(inner) ? '' : m))
     .replace(/\s+-\s+([^-]+)$/, (m, inner) => (words.test(inner) ? '' : m))
     .trim();
 const albumCore = (name) => stripVersionTags((name || '').replace(/ - (single|ep)$/i, ''), EDITION_WORDS)
-    .replace(/\s+(deluxe( edition| version)?|expanded edition|special edition|platinum edition|anniversary edition|remastered)$/i, '');
-// 'album', 'ep', 'single' or 'other' (remix packs, karaoke, instrumental versions...)
+    .replace(/\s+(deluxe( edition| version)?|expanded edition|special edition|platinum edition|anniversary edition|remastered)$/i, '')
+    // Anniversary reissues: "Animals 50" is an edition of "Animals"
+    .replace(/\s+(10|20|25|30|40|50|60)(th)?$/i, '');
+// 'album', 'ep', 'single' or 'other' (live albums, compilations, remix packs, karaoke, instrumental versions...)
 const releaseKind = (r) => {
     const name = r.collectionName || '';
     if (/ - single$/i.test(name)) return 'single';
     if (/ - ep$/i.test(name)) return 'ep';
     if ((r.trackCount || 0) < MIN_ALBUM_TRACKS) return (r.trackCount || 0) <= 3 ? 'single' : 'ep';
-    if (NOT_AN_ALBUM.test(name)) return 'other';
+    if (NOT_AN_ALBUM.test(name) || LIVE_RELEASE.test(name) || COMPILATION.test(name)) return 'other';
     return 'album';
 };
 const releaseLabel = (r) => {
@@ -569,11 +672,13 @@ const releaseLabel = (r) => {
     const tracks = r.trackCount ? `${r.trackCount} track${r.trackCount !== 1 ? 's' : ''}` : '';
     return [kind, year, tracks].filter(Boolean).join(' · ');
 };
-// Which of two editions to keep: the plain title over "(Deluxe)" etc., explicit over clean, more tracks, then older
+// Which of two editions to keep: the plain title over "(Deluxe)" etc., then the fewest edition words ("Soundtrack"
+// over "The Complete Edition (Soundtrack)"), explicit over clean, more tracks, then older
 const betterEdition = (a, b) => {
     const plain = (r) => (albumCore(r.collectionName) === (r.collectionName || '').trim() ? 0 : 1);
+    const editionWords = (r) => ((r.collectionName || '').match(new RegExp(EDITION_WORDS.source, 'gi')) || []).length;
     const cleaned = (r) => (r.collectionExplicitness === 'cleaned' ? 1 : 0);
-    return plain(a) - plain(b) || cleaned(a) - cleaned(b) || (b.trackCount || 0) - (a.trackCount || 0)
+    return plain(a) - plain(b) || editionWords(a) - editionWords(b) || cleaned(a) - cleaned(b) || (b.trackCount || 0) - (a.trackCount || 0)
         || new Date(a.releaseDate || 0) - new Date(b.releaseDate || 0);
 };
 // Real albums only, one per edition, in their original order
@@ -601,40 +706,6 @@ const betterVersion = (a, b) => {
 };
 // ── end catalogue cleanup ────────────────────────────────────────────────────
 
-const extractDominantColor = async (imageUrl) => {
-return new Promise((resolve) => {
-const img = new Image();
-img.crossOrigin = 'Anonymous';
-img.onload = () => {
-try {
-const canvas = document.createElement('canvas');
-const ctx = canvas.getContext('2d');
-canvas.width = 100;
-canvas.height = 100;
-ctx.drawImage(img, 0, 0, 100, 100);
-const data = ctx.getImageData(25, 25, 50, 50).data;
-
-let r = 0, g = 0, b = 0;
-for (let i = 0; i < data.length; i += 4) {
-r += data[i];
-g += data[i + 1];
-b += data[i + 2];
-}
-const pixels = data.length / 4;
-r = Math.floor(r / pixels);
-g = Math.floor(g / pixels);
-b = Math.floor(b / pixels);
-
-resolve(`rgb(${r}, ${g}, ${b})`);
-} catch (e) {
-resolve('#ff0080');
-}
-};
-img.onerror = () => resolve('#ff0080');
-img.src = imageUrl;
-});
-};
-
 // One entry per song: other versions of it ("Airbag (Remastered)", live takes...) are merged into the
 // plain, original one
 const processTracksToUniqueSongs = async (tracks) => {
@@ -647,12 +718,12 @@ if (!byKey.has(key) || betterVersion(candidate, byKey.get(key)) < 0) byKey.set(k
 const chosen = Array.from(byKey.values()).map(c => c.track);
 // One colour per cover, all fetched at once
 const colors = new Map();
-await Promise.all([...new Set(chosen.map(t => t.artworkUrl100))].map(async (url) => colors.set(url, await extractDominantColor(url))));
+await Promise.all([...new Set(chosen.map(t => t.artworkUrl100))].map(async (url) => colors.set(url, await coverColour(url))));
 return chosen.map(track => ({
 name: track.trackName,
 artwork: track.artworkUrl100,
 albumName: track.collectionName,
-color: colors.get(track.artworkUrl100),
+color: colors.get(track.artworkUrl100) || null,
 previewUrl: track.previewUrl,
 // Kept so the song can be traced back to its album (the Tier List needs
 // this to switch between song and album mode).
@@ -733,7 +804,7 @@ const seen = new Set(order);
 for (let i = 0; i < (s.songCount || 0); i++) if (!seen.has(i)) order.push(i);
 const total = s.comparisons + sortPicksLeft(s);
 const progress = s.done ? 100 : total > 0 ? (s.comparisons / total) * 100 : 0;
-// The bar never moves backwards, not even on Undo
+// The bar never moves backwards as you pick; Undo restores the figure from before the undone pick
 return { ...s, sortedIndices: order, maxProgress: Math.max(s.maxProgress || 0, progress) };
 };
 
@@ -782,7 +853,7 @@ const b = s.placed[s.probe];
 const loser = winner === a ? b : a;
 const undo = {
 placed: s.placed, pending: s.pending, current: s.current, lo: s.lo, hi: s.hi, probe: s.probe, flip: s.flip,
-comparisons: s.comparisons, autoSkipped: s.autoSkipped, skippedPairs: [...s.skippedPairs],
+comparisons: s.comparisons, autoSkipped: s.autoSkipped, skippedPairs: [...s.skippedPairs], maxProgress: s.maxProgress || 0,
 pair: [a, b], prevAB: s.preferences[a] ? s.preferences[a][b] : undefined, prevBA: s.preferences[b] ? s.preferences[b][a] : undefined,
 winner, loser
 };
@@ -846,7 +917,7 @@ if (u.prevAB === undefined) delete preferences[a][b]; else preferences[a][b] = u
 if (u.prevBA === undefined) delete preferences[b][a]; else preferences[b][a] = u.prevBA;
 let next = {
 ...s, placed: u.placed, pending: u.pending, current: u.current, lo: u.lo, hi: u.hi, probe: u.probe, flip: u.flip,
-comparisons: u.comparisons, autoSkipped: u.autoSkipped, skippedPairs: new Set(u.skippedPairs), preferences, done: false,
+comparisons: u.comparisons, autoSkipped: u.autoSkipped, skippedPairs: new Set(u.skippedPairs), preferences, done: false, maxProgress: u.maxProgress || 0,
 winCounts: { ...s.winCounts, [u.winner]: Math.max(0, (s.winCounts[u.winner] || 0) - 1) },
 lossCounts: { ...s.lossCounts, [u.loser]: Math.max(0, (s.lossCounts[u.loser] || 0) - 1) },
 history: s.history.slice(0, -1)
@@ -979,7 +1050,7 @@ Dismiss
 }
 
 // Modal Component
-function Modal({ isOpen, onClose, onSubmit, title, fields, message }) {
+function Modal({ isOpen, onClose, onSubmit, title, fields, message, confirmLabel, alertOnly }) {
 const [values, setValues] = useState({});
 
 useEffect(() => {
@@ -1036,6 +1107,16 @@ Confirm
 </button>
 </div>
 </form>
+) : alertOnly ? (
+<div className="flex gap-3 pt-4">
+<button
+onClick={onClose}
+autoFocus
+className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold"
+>
+OK
+</button>
+</div>
 ) : (
 <div className="flex gap-3 pt-4">
 <button
@@ -1051,7 +1132,7 @@ onClose();
 }}
 className="flex-1 px-6 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold"
 >
-Confirm
+{confirmLabel || 'Confirm'}
 </button>
 </div>
 )}
@@ -1278,24 +1359,9 @@ error: ''
 
 const [sorting, setSorting] = useState(blankSorting);
 
-const getColorsFromAutoSave = () => {
-const saves = loadAutoSaves();
-if (saves.length > 0) {
-const latest = saves[0];
-const songData = latest.state?.songData;
-const sortedIndices = latest.sorting?.sortedIndices;
-if (songData && sortedIndices && sortedIndices.length >= 2) {
-const c1 = songData[sortedIndices[0]]?.color;
-const c2 = songData[sortedIndices[1]]?.color;
-if (c1 && c2) return [c1, c2];
-if (c1) return [c1, '#0d9488'];
-}
-}
-                return ['#1d4ed8', '#0d9488'];
-                return ['#0d9488', '#1d4ed8'];
-};
-
-const [bgColors, setBgColors] = useState(getColorsFromAutoSave);
+// Background when no covers are on screen
+const DEFAULT_BG = ['#1d4ed8', '#0d9488'];
+const [bgColors, setBgColors] = useState(DEFAULT_BG);
 const [playingAudio, setPlayingAudio] = useState({ index: null, audio: null });
 const [notification, setNotification] = useState(null);
 const [contextMenu, setContextMenu] = useState(null);
@@ -1305,7 +1371,13 @@ const [autoSaves, setAutoSaves] = useState([]);
 const [showProgress, setShowProgress] = useState(false);
 const [showTierlistExport, setShowTierlistExport] = useState(false);
 const [viewMode, setViewMode] = useState('grid');
+useEffect(() => {
+if (state.stage !== 'results') return;
+const covers = new Set((Array.isArray(state.songData) ? state.songData : []).map(song => song && song.artwork).filter(Boolean));
+setViewMode(covers.size <= 1 ? 'list' : 'grid');
+}, [state.stage]);
 const [showUrlImport, setShowUrlImport] = useState(false);
+const [urlImportBusy, setUrlImportBusy] = useState(false);
 const [urlInput, setUrlInput] = useState('');
 const [autoSaveStatus, setAutoSaveStatus] = useState('idle');
 const [autoSaveCollapsed, setAutoSaveCollapsed] = useState(false);
@@ -1430,10 +1502,13 @@ return prev;
 const getRankingTitle = (stateObj) => {
 const s = stateObj || state;
 const artistName = s.selectedArtist?.artistName || s.selectedArtist?.collectionName || '';
-if (s.usedAlbums && s.usedAlbums.length === 1) {
-const albumName = s.usedAlbums[0].name || '';
-if (albumName && artistName) return `${albumName} - ${artistName}`;
-if (albumName) return albumName;
+const albums = [...new Set((s.usedAlbums || []).map(a => a.name).filter(Boolean))];
+const artists = [...new Set((s.usedAlbums || []).map(a => a.artist).filter(Boolean))];
+if (albums.length === 1) return artistName ? `${albums[0]} - ${artistName}` : albums[0];
+// Album mode ranks albums, so it's named after them
+if (s.mode === 'album' && albums.length > 1) {
+const list = albums.length > 3 ? `${albums.slice(0, 2).join(', ')} and ${albums.length - 2} more` : albums.join(', ');
+return artists.length === 1 ? `${list} - ${artists[0]}` : list;
 }
 return artistName || 'Unknown';
 };
@@ -1442,12 +1517,6 @@ useEffect(() => {
 setAutoSaves(loadAutoSaves());
 }, []);
 
-// Update gradient when returning to home screen based on latest autosave
-useEffect(() => {
-if (state.stage === 'selectMode') {
-setBgColors(getColorsFromAutoSave());
-}
-}, [state.stage]);
 
 useEffect(() => {
 if (state.stage === 'sorting' && state.songs.length > 0) {
@@ -1514,14 +1583,32 @@ autoSaveStatusTimerRef.current = setTimeout(() => setAutoSaveStatus('idle'), 250
 }
 }, [state.stage]);
 
-useEffect(() => {
-const pair = state.stage === 'sorting' ? sortPair(sorting) : null;
-if (pair) {
-const color1 = state.songData[pair[0]]?.color || '#ff0080';
-const color2 = state.songData[pair[1]]?.color || '#7928ca';
-setBgColors([color1, color2]);
+// The background follows the covers on screen: the top two songs of your latest ranking on the home screen,
+// the albums you've queued or found when searching, the albums you tick (then the ones listed) when picking,
+// the two songs being compared, and your top two songs on the results page
+const songArt = (data, i) => (data && data[i] ? data[i].artwork || data[i].color : null);
+const bgCovers = (() => {
+if (state.stage === 'sorting') return (sortPair(sorting) || []).map(i => songArt(state.songData, i));
+if (state.stage === 'results') return sorting.sortedIndices.filter(i => !state.excludedSongs.has(i)).slice(0, 4).map(i => songArt(state.songData, i));
+if (state.stage === 'selectAlbums') {
+const byId = new Map((state.albums || []).map(a => [a.collectionId, a.artworkUrl100]));
+return [...[...state.selectedAlbums].reverse().map(id => byId.get(id)), ...pickerAlbums.map(a => a.artworkUrl100)];
 }
-}, [sorting.current, sorting.probe, sorting.flip, state.stage, state.songData]);
+if (state.stage === 'search') {
+const queued = [state.pickedAlbum?.item?.artworkUrl100, ...rankingTabs.filter(t => t.ready).map(t => t.artist?.artworkUrl100 || t.songData?.[0]?.artwork)];
+return [...queued, ...search.suggestions.map(item => item.artworkUrl100)];
+}
+const latest = autoSaves[0];
+if (!latest) return [];
+const excluded = new Set(latest.state?.excludedSongs || []);
+return (latest.sorting?.sortedIndices || []).filter(i => !excluded.has(i)).slice(0, 4).map(i => songArt(latest.state?.songData, i));
+})();
+const bgKey = bgCovers.filter(Boolean).slice(0, 8).join('|');
+useEffect(() => {
+let cancelled = false;
+coverPair(bgCovers).then(pair => { if (!cancelled) setBgColors(pair || DEFAULT_BG); });
+return () => { cancelled = true; };
+}, [bgKey]);
 
 useEffect(() => {
 return () => {
@@ -1552,6 +1639,15 @@ audio.onended = () => setPlayingAudio({ index: null, audio: null });
 setPlayingAudio({ index: songIndex, audio });
 };
 
+// Each import run has a number, so one that's been cancelled can't take over the page when it finishes
+const importRunRef = useRef(0);
+const closeUrlImport = () => {
+importRunRef.current++;
+setUrlImportBusy(false);
+setShowUrlImport(false);
+setUrlInput('');
+setSearch(s => ({ ...s, error: '' }));
+};
 const handleUrlImport = async () => {
 const url = urlInput.trim();
 if (!url) {
@@ -1560,17 +1656,20 @@ return;
 }
 
 if (isBandcampUrl(url)) {
+const run = ++importRunRef.current;
+setUrlImportBusy(true);
+setSearch(s => ({ ...s, error: '' }));
+// Either a message saying what went wrong, or a function that opens the result
+const result = url.includes('/album/') ? await handleBandcampAlbum(url) : await handleBandcampArtist(url);
+if (run !== importRunRef.current) return;
+setUrlImportBusy(false);
+if (typeof result === 'string') {
+setSearch(s => ({ ...s, error: result }));
+return;
+}
 setShowUrlImport(false);
 setUrlInput('');
-if (url.includes('/album/')) {
-setState(s => ({ ...s, mode: 'album', stage: 'search' }));
-setSearch(s => ({ ...s, albumName: url }));
-await handleBandcampAlbum(url);
-} else {
-setState(s => ({ ...s, mode: 'artist', stage: 'search' }));
-setSearch(s => ({ ...s, artistName: url }));
-await handleBandcampArtist(url);
-}
+result();
 } else if (isSpotifyUrl(url) || isAppleMusicUrl(url) || isDeezerUrl(url)) {
 setSearch(s => ({ ...s, error: "Only Bandcamp links can be imported. For Spotify, Apple Music or Deezer, close this and search for the artist or album instead." }));
 } else {
@@ -1578,19 +1677,19 @@ setSearch(s => ({ ...s, error: "That isn't a Bandcamp link. It should look like 
 }
 };
 
+// Bandcamp sometimes answers automated requests with a "Client Challenge" page instead of the real one
+const bandcampBlocked = (html) => /<title>\s*Client Challenge/i.test(html || '');
+
 const handleBandcampArtist = async (url) => {
-setSearch(s => ({ ...s, loading: true, error: '' }));
 
 try {
 const html = await fetchBandcampHtml(url);
 
+if (bandcampBlocked(html)) return "Bandcamp didn't let us read that page just now (it sometimes blocks automated requests). Try again in a few minutes.";
 const artistName = getBandcampMeta(html, 'og:site_name') || 'Unknown Artist';
 
 const albumLinks = html.match(/href="([^"]*\/album\/[^"]+)"/g);
-if (!albumLinks || albumLinks.length === 0) {
-setSearch(s => ({ ...s, error: 'No albums found for this artist.', loading: false }));
-return;
-}
+if (!albumLinks || albumLinks.length === 0) return "That Bandcamp page doesn't list any albums. For a single album, paste the album's own link.";
 
 const uniqueAlbums = new Set();
 albumLinks.forEach(link => {
@@ -1624,24 +1723,20 @@ console.error('Failed to fetch album:', e);
 }
 }
 
-if (albums.length === 0) {
-setSearch(s => ({ ...s, error: 'No albums found.', loading: false }));
-return;
-}
+if (albums.length === 0) return "Couldn't open any of this artist's albums on Bandcamp. Try again in a moment.";
 
-setState(s => ({ ...s, selectedArtist: { artistName, bandcampUrl: url }, albums, stage: 'selectAlbums' }));
-setSearch(s => ({ ...s, loading: false }));
+return () => setState(s => ({ ...s, mode: 'artist', selectedArtist: { artistName, bandcampUrl: url }, albums, selectedAlbums: new Set(), stage: 'selectAlbums' }));
 } catch (err) {
-setSearch(s => ({ ...s, error: 'Failed to load artist. Please make sure the URL is correct and try again.', loading: false }));
+return "Couldn't load that Bandcamp page. Check the link, or try again in a moment.";
 }
 };
 
 const handleBandcampAlbum = async (url) => {
-setSearch(s => ({ ...s, loadingSongs: true, loadingId: null, error: '' }));
 
 try {
 const html = await fetchBandcampHtml(url);
 
+if (bandcampBlocked(html)) return "Bandcamp didn't let us read that page just now (it sometimes blocks automated requests). Try again in a few minutes.";
 const albumTitle = getBandcampAlbumTitle(html) || 'Unknown Album';
 const albumArtist = getBandcampMeta(html, 'og:site_name') || 'Unknown Artist';
 const albumImage = getBandcampMeta(html, 'og:image');
@@ -1669,30 +1764,22 @@ console.error('Failed to parse data-tralbum:', e);
 }
 }
 
-if (!tralbumData || !tralbumData.trackinfo) {
-setSearch(s => ({ ...s, error: 'Could not find track data. This might not be a valid Bandcamp album URL.', loadingSongs: false }));
-return;
-}
+if (!tralbumData || !tralbumData.trackinfo) return "Couldn't find an album at that link. Check that it opens an album page on Bandcamp.";
 
 const tracks = tralbumData.trackinfo || [];
 
-if (tracks.length === 0) {
-setSearch(s => ({ ...s, error: 'No tracks found on this album.', loadingSongs: false }));
-return;
-}
+if (tracks.length === 0) return 'That album has no tracks to rank.';
 
 const validTracks = tracks.filter(track => track.title);
 
-if (validTracks.length === 0) {
-setSearch(s => ({ ...s, error: 'No valid tracks found.', loadingSongs: false }));
-return;
-}
+if (validTracks.length < 2) return 'That album needs at least two tracks to rank.';
 
+const albumColour = await coverColour(albumImage);
 const uniqueTracks = validTracks.map((track) => ({
 name: track.title,
 artwork: albumImage,
 albumName: albumTitle,
-color: '#ff0080',
+color: albumColour,
 previewUrl: track.file?.['mp3-128'] || null,
 artist: albumArtist,
 trackNumber: track.track_num || null,
@@ -1702,8 +1789,10 @@ bandcampUrl: url
 }));
 
 
+return () => {
 setState(s => ({
 ...s,
+mode: 'album',
 selectedArtist: {
 collectionName: albumTitle,
 artistName: albumArtist,
@@ -1720,11 +1809,10 @@ stage: 'sorting'
 }));
 
 setSorting(startSort(uniqueTracks.length));
-
-setSearch(s => ({ ...s, loadingSongs: false }));
+};
 } catch (err) {
 console.error('Bandcamp error:', err);
-setSearch(s => ({ ...s, error: 'Failed to load album. Please check the URL and try again. Make sure it\'s a direct album URL.', loadingSongs: false }));
+return "Couldn't load that Bandcamp album. Check the link, or try again in a moment.";
 }
 };
 
@@ -1941,6 +2029,12 @@ setSearch(s => ({ ...s, error: 'Could not load the albums. Try again in a moment
 };
 
 const selectSingleAlbum = async (item) => {
+const queued = (state.pickedAlbum && state.pickedAlbum.item.collectionId === item.collectionId)
+|| rankingTabs.some(t => t.ready && t.id !== activeTabId && t.artist?.collectionId === item.collectionId);
+if (state.mode === 'album' && queued) {
+setSearch(s => ({ ...s, error: `"${item.collectionName}" is already in this ranking.` }));
+return;
+}
 setSearch(s => ({ ...s, loadingSongs: true, loadingId: 'album:' + item.collectionId, error: '' }));
 try {
 const songsData = await jsonpRequest(
@@ -2359,21 +2453,43 @@ link.click();
 URL.revokeObjectURL(url);
 };
 
-const loadData = (event) => {
-const file = event.target.files[0];
-if (!file) return;
+const showAlert = (title, message) => {
+setModalConfig({ title, message, alertOnly: true, onSubmit: () => {} });
+setModalOpen(true);
+};
+const askConfirm = (title, message, confirmLabel, onYes) => {
+setModalConfig({ title, message, confirmLabel, onSubmit: onYes });
+setModalOpen(true);
+};
 
+// What's wrong with a save file, in words; null when it's fine
+const saveFileProblem = (data) => {
+const notASave = "This file isn't a Ranker save. Use a file made with Save Progress on this page.";
+if (!data || typeof data !== 'object' || !data.state || typeof data.state !== 'object' || !data.sorting || typeof data.sorting !== 'object') return notASave;
+const { songs, songData } = data.state;
+if (!Array.isArray(songs) || !Array.isArray(songData) || songs.length !== songData.length) return notASave;
+if (songData.some(song => !song || typeof song.name !== 'string')) return notASave;
+if (songs.length < 2) return "This save doesn't have enough songs in it to rank.";
+return null;
+};
+
+const loadData = (event) => {
+const input = event.target;
+const file = input.files[0];
+input.value = '';
+if (!file) return;
 const reader = new FileReader();
 reader.onload = (e) => {
-try {
-const data = JSON.parse(e.target.result);
-
-if (!data.state || !data.sorting) {
-throw new Error('Invalid save file format');
-}
-
-restoreSession(data);
-
+let data = null;
+try { data = JSON.parse(e.target.result); } catch (err) { data = null; }
+const problem = saveFileProblem(data);
+if (problem) { showAlert("Can't Load This File", problem); return; }
+const apply = () => {
+// The loaded ranking gets its own entry under "Continue a recent ranking", so the one it replaces stays there
+sessionIdRef.current = 'file-' + Date.now();
+setRankingTabs([]);
+setActiveTabId(null);
+restoreSession({ ...data, state: { ...data.state, stage: data.state.stage === 'results' ? 'results' : 'sorting' } });
 if (data.search) {
 setSearch(s => ({
 ...s,
@@ -2387,22 +2503,14 @@ loadingSongs: false,
 error: ''
 }));
 }
-
-event.target.value = '';
-
-} catch (err) {
-console.error('Load error:', err);
-setSearch(s => ({
-...s,
-error: 'Failed to load save file. Please make sure it\'s a valid Ranker save file.'
-}));
-event.target.value = '';
+};
+if (state.stage === 'sorting' && state.songs.length > 0) {
+askConfirm('Replace This Ranking?', "Loading this file replaces the ranking you're doing now. That ranking stays saved under Continue a recent ranking, so you can go back to it.", 'Load File', apply);
+} else {
+apply();
 }
 };
-reader.onerror = () => {
-setSearch(s => ({ ...s, error: 'Failed to read file.' }));
-event.target.value = '';
-};
+reader.onerror = () => showAlert("Can't Load This File", "The file couldn't be read. Try again, or pick a different file.");
 reader.readAsText(file);
 };
 
@@ -2532,7 +2640,7 @@ const byArtist = {};
 state.usedAlbums.forEach(a => {
 const key = a.artist || 'Unknown';
 if (!byArtist[key]) byArtist[key] = [];
-byArtist[key].push(a.name);
+if (!byArtist[key].includes(a.name)) byArtist[key].push(a.name);
 });
 const artists = Object.keys(byArtist);
 if (artists.length === 1) {
@@ -2772,6 +2880,46 @@ setSorting(blankSorting());
 setSearch({ artistName: '', albumName: '', albumArtist: '', albumYear: '', suggestions: [], page: 0, loading: false, loadingSongs: false, error: '' });
 setAutoSaves(loadAutoSaves());
 };
+
+const backFromSearch = () => {
+setRankingTabs([]);
+setActiveTabId(null);
+setState(s => ({ ...s, stage: 'selectMode', pickedAlbum: null }));
+setSearch({ artistName: '', albumName: '', albumArtist: '', albumYear: '', suggestions: [], page: 0, loading: false, loadingSongs: false, error: '' });
+setShowAlbumSearch(true);
+};
+const backFromAlbums = () => {
+setRankingTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, selectedAlbums: state.selectedAlbums } : t));
+setState(s => ({ ...s, stage: 'search' }));
+};
+
+// The browser's Back button (or swiping back) does what the page's own Back button does. Every screen shares
+// one address, so while you're past the home screen there's one extra history entry: Back uses it up and runs
+// this screen's Back (closing an open dialog first), and it's added again if you're still past the home screen.
+// Back from a ranking goes home; the ranking stays saved under "Continue a recent ranking".
+const pageBack = () => {
+if (showUrlImport) closeUrlImport();
+else if (modalOpen) setModalOpen(false);
+else if (showProgress) setShowProgress(false);
+else if (showTierlistExport) setShowTierlistExport(false);
+else if (state.stage === 'selectAlbums') backFromAlbums();
+else if (state.stage === 'search') backFromSearch();
+else if (state.stage === 'sorting' || state.stage === 'results') handleTryAnother();
+};
+const pageBackRef = useRef(pageBack);
+pageBackRef.current = pageBack;
+const [historyPops, setHistoryPops] = useState(0);
+useEffect(() => {
+const onPop = () => { pageBackRef.current(); setHistoryPops(n => n + 1); };
+window.addEventListener('popstate', onPop);
+return () => window.removeEventListener('popstate', onPop);
+}, []);
+useEffect(() => {
+const away = state.stage !== 'selectMode';
+const marked = !!(history.state && history.state.usicStep);
+if (away && !marked) history.pushState({ usicStep: true }, '');
+else if (!away && marked) history.back();
+}, [state.stage, historyPops]);
 
 const exportToTierlist = (tierPercentages) => {
 // Build ordered list of songs (excluding excluded)
@@ -3224,13 +3372,7 @@ className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium te
 
 <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-10 shadow-2xl border border-white/10">
 <div className="flex items-center gap-3 mb-6">
-<button onClick={() => {
-setRankingTabs([]);
-setActiveTabId(null);
-setState(s => ({ ...s, stage: 'selectMode', pickedAlbum: null }));
-setSearch({ artistName: '', albumName: '', albumArtist: '', albumYear: '', suggestions: [], page: 0, loading: false, loadingSongs: false, error: '' });
-setShowAlbumSearch(true);
-}} className="p-2 hover:bg-white/10 rounded-lg transition-colors">
+<button onClick={backFromSearch} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors">
 <ArrowLeft className="w-6 h-6 text-white" />
 </button>
 <h2 className="text-2xl font-bold text-white uppercase tracking-wide">
@@ -3454,10 +3596,7 @@ Add artist
 
 <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-10 shadow-2xl border border-white/10">
 <div className="flex items-center gap-3 mb-6">
-<button onClick={() => {
-setRankingTabs(prev => prev.map(t => t.id === activeTabId ? { ...t, selectedAlbums: state.selectedAlbums } : t));
-setState(s => ({ ...s, stage: 'search' }));
-}} className="p-2 hover:bg-white/10 rounded-lg transition-colors">
+<button onClick={backFromAlbums} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors">
 <ArrowLeft className="w-6 h-6 text-white" />
 </button>
 <div className="flex-1">
@@ -3486,6 +3625,9 @@ Show singles, EPs and other editions{!showAllReleases && state.albums.length > p
 <span className="text-gray-300 py-2">{state.selectedAlbums.size} selected</span>
 </div>
 
+{rymPickerRatings.size > 0 && (
+<p className="text-amber-300/80 text-sm mb-3">Albums you rated on RYM start ticked. Tap any album to add or remove it.</p>
+)}
 <div className="grid grid-cols-2 md:grid-cols-3 gap-4 max-h-[500px] overflow-y-auto pr-2">
 {pickerAlbums.map((album) => (
 <button
@@ -3496,8 +3638,10 @@ if (newSet.has(album.collectionId)) { newSet.delete(album.collectionId); } else 
 setState(s => ({ ...s, selectedAlbums: newSet }));
 setRankingTabs(tabs => tabs.map(t => t.id === activeTabId ? { ...t, selectedAlbums: newSet } : t));
 }}
-className={`p-4 rounded-xl transition-all border-2 ${state.selectedAlbums.has(album.collectionId) ? 'bg-white/20 border-white/50' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}
+aria-pressed={state.selectedAlbums.has(album.collectionId)}
+className={`relative p-4 rounded-xl transition-all border-2 ${state.selectedAlbums.has(album.collectionId) ? 'bg-white/20 border-white' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}
 >
+{state.selectedAlbums.has(album.collectionId) && <SelectedTick />}
 <img src={album.artworkUrl100} alt={album.collectionName} className="w-full aspect-square rounded-lg mb-3" />
 <p className="text-white font-medium text-sm text-center line-clamp-2">{album.collectionName}</p>
 {album.source !== 'bandcamp' && <p className="text-gray-400 text-xs text-center mt-1">{releaseLabel(album)}</p>}
@@ -3850,11 +3994,8 @@ Add Another Album
 <div className="flex items-center justify-between mb-6">
 <h3 className="text-2xl font-bold text-white uppercase tracking-wide">Import from Bandcamp</h3>
 <button
-onClick={() => {
-setShowUrlImport(false);
-setUrlInput('');
-setSearch(s => ({ ...s, error: '' }));
-}}
+onClick={closeUrlImport}
+aria-label="Close"
 className="p-2 hover:bg-white/10 rounded-lg"
 >
 <X className="w-6 h-6 text-white" />
@@ -3869,7 +4010,8 @@ Paste a Bandcamp artist or album link to rank music that isn't on Apple Music. O
 type="text"
 value={urlInput}
 onChange={(e) => setUrlInput(e.target.value)}
-onKeyPress={(e) => e.key === 'Enter' && handleUrlImport()}
+onKeyPress={(e) => e.key === 'Enter' && !urlImportBusy && handleUrlImport()}
+disabled={urlImportBusy}
 placeholder="https://artist.bandcamp.com/album/..."
 className="w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50 mb-4"
 />
@@ -3882,20 +4024,17 @@ className="w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-w
 
 <div className="flex gap-3">
 <button
-onClick={() => {
-setShowUrlImport(false);
-setUrlInput('');
-setSearch(s => ({ ...s, error: '' }));
-}}
+onClick={closeUrlImport}
 className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20"
 >
 Cancel
 </button>
 <button
 onClick={handleUrlImport}
-className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold"
+disabled={urlImportBusy}
+className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-2"
 >
-Import
+{urlImportBusy ? <><Loader2 className="w-5 h-5" />Importing…</> : 'Import'}
 </button>
 </div>
 </div>
@@ -3946,6 +4085,8 @@ onSubmit={modalConfig.onSubmit}
 title={modalConfig.title}
 fields={modalConfig.fields}
 message={modalConfig.message}
+confirmLabel={modalConfig.confirmLabel}
+alertOnly={modalConfig.alertOnly}
 />
 )}
 </div>

@@ -204,6 +204,13 @@
             </svg>
         );
 
+        // The tick on a selected album tile
+        const SelectedTick = () => (
+            <span className="absolute top-1.5 right-1.5 z-10 w-7 h-7 rounded-full bg-white text-black flex items-center justify-center shadow-lg" aria-hidden="true">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>
+            </span>
+        );
+
         const Plus = ({ className }) => (
             <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -247,23 +254,113 @@
         );
 
         // --- Utility functions ---
-        const jsonpRequest = (url) => {
-            return new Promise((resolve, reject) => {
-                const callbackName = 'jsonp_callback_' + Math.round(100000 * Math.random());
-                window[callbackName] = (data) => {
-                    delete window[callbackName];
-                    document.body.removeChild(script);
-                    resolve(data);
+        // ── Apple requests ── shared by every tool page; keep the copies identical ──
+        // Apple's search API over JSONP. Gives up after 15 seconds, so a stalled request can't leave a page loading forever.
+        let jsonpCount = 0;
+        const jsonpRequest = (url, timeoutMs = 15000) => new Promise((resolve, reject) => {
+            const callbackName = 'jsonp_cb_' + Date.now().toString(36) + '_' + (jsonpCount++);
+            const script = document.createElement('script');
+            let timer = null;
+            const finish = () => {
+                clearTimeout(timer);
+                script.remove();
+                // A reply that turns up after the timeout lands here harmlessly
+                window[callbackName] = () => { delete window[callbackName]; };
+            };
+            window[callbackName] = (data) => { finish(); delete window[callbackName]; resolve(data); };
+            script.onerror = () => { finish(); delete window[callbackName]; reject(new Error('Apple request failed')); };
+            timer = setTimeout(() => { finish(); reject(new Error('Apple request timed out')); }, timeoutMs);
+            script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
+            document.body.appendChild(script);
+        });
+
+        // ── Cover colours ── shared by every tool page; keep the copies identical ──
+        // The background's two colours come from the album covers in play. Each cover gives its most prominent strong
+        // colour, or its average when it has none (a black-and-white photo stays grey), kept bright enough to show on the
+        // black page. Bandcamp's image server doesn't let pages read its pixels, so those covers go through our
+        // /api/bandcamp-image function.
+        const coverColourCache = new Map();
+        const readableCoverUrl = (url) => (/^https:\/\/([a-z0-9-]+\.)*bcbits\.com\//i.test(url)
+            // Size 7 is a 150px copy, plenty for picking a colour
+            ? '/api/bandcamp-image?url=' + encodeURIComponent(url.replace(/_\d+\.(jpg|png)$/i, '_7.jpg'))
+            : url);
+        // Keeps the hue, sets the lightness between 38% and 62%, and returns rgb()
+        const liftColour = (r, g, b) => {
+            r /= 255; g /= 255; b /= 255;
+            const max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h = 0, s = 0;
+            const l = (max + min) / 2;
+            if (max !== min) {
+                const d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                h = (max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6;
+            }
+            const L = Math.min(0.62, Math.max(0.38, l));
+            const q = L < 0.5 ? L * (1 + s) : L + s - L * s, p = 2 * L - q;
+            const channel = (t) => {
+                t = (t + 1) % 1;
+                const v = t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
+                return Math.round(v * 255);
+            };
+            return `rgb(${channel(h + 1 / 3)}, ${channel(h)}, ${channel(h - 1 / 3)})`;
+        };
+        // The colour a cover stands for, as rgb(); null if it can't be read
+        const coverColour = (url) => {
+            if (!url) return Promise.resolve(null);
+            if (!coverColourCache.has(url)) coverColourCache.set(url, new Promise((resolve) => {
+                const img = document.createElement('img');
+                img.crossOrigin = 'anonymous';
+                const timer = setTimeout(() => resolve(null), 10000);
+                img.onload = () => {
+                    clearTimeout(timer);
+                    try {
+                        const size = 48;
+                        const canvas = document.createElement('canvas');
+                        canvas.width = canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, size, size);
+                        const d = ctx.getImageData(0, 0, size, size).data;
+                        const bins = Array.from({ length: 36 }, () => ({ n: 0, w: 0, r: 0, g: 0, b: 0 }));
+                        let r = 0, g = 0, b = 0;
+                        for (let i = 0; i < d.length; i += 4) {
+                            const R = d[i], G = d[i + 1], B = d[i + 2];
+                            r += R; g += G; b += B;
+                            const max = Math.max(R, G, B), c = max - Math.min(R, G, B);
+                            if (max < 50 || c < 40) continue; // too dark or too grey to count as a colour
+                            const hue = max === R ? ((G - B) / c + 6) % 6 : max === G ? (B - R) / c + 2 : (R - G) / c + 4;
+                            const bin = bins[Math.floor(hue * 6) % 36];
+                            bin.n++; bin.w += (c / 255) * (max / 255); bin.r += R; bin.g += G; bin.b += B;
+                        }
+                        const pixels = d.length / 4;
+                        // Neighbouring hues count together, so one colour isn't split between two bins
+                        let best = null, bestScore = 0;
+                        bins.forEach((x, i) => {
+                            const score = x.w + 0.5 * (bins[(i + 35) % 36].w + bins[(i + 1) % 36].w);
+                            if (x.n && score > bestScore) { bestScore = score; best = x; }
+                        });
+                        // A strong colour has to cover a few percent of the cover to stand for it
+                        if (best && best.n >= pixels * 0.04) resolve(liftColour(best.r / best.n, best.g / best.n, best.b / best.n));
+                        else resolve(liftColour(r / pixels, g / pixels, b / pixels));
+                    } catch (e) {
+                        resolve(null);
+                    }
                 };
-                const script = document.createElement('script');
-                script.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'callback=' + callbackName;
-                script.onerror = () => {
-                    delete window[callbackName];
-                    document.body.removeChild(script);
-                    reject(new Error('JSONP request failed'));
-                };
-                document.body.appendChild(script);
-            });
+                img.onerror = () => { clearTimeout(timer); resolve(null); };
+                img.src = readableCoverUrl(url);
+            }));
+            return coverColourCache.get(url);
+        };
+        // Two background colours from a list of covers (or ready-made colours), using the first that can be read.
+        // Resolves to null when none can.
+        const coverPair = async (sources) => {
+            const colours = [];
+            for (const src of [...new Set(sources.filter(Boolean))].slice(0, 8)) {
+                const colour = /^(#|rgb|hsl)/i.test(src) ? src : await coverColour(src);
+                if (colour && !colours.includes(colour)) colours.push(colour);
+                if (colours.length === 2) break;
+            }
+            if (!colours.length) return null;
+            return colours.length === 1 ? [colours[0], colours[0]] : colours;
         };
 
         // ── RYM import (experimental) ── shared by ranker.html and guesser.html; keep the copies identical ──
@@ -312,23 +409,29 @@
         // count as one album, and versions of one song ("Airbag (Remastered)", live takes...) as one song.
         const MIN_ALBUM_TRACKS = 6;
         const catNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’‘`]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-        const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy)\b/i;
+        const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy|soundtrack|motion picture|original score)\b/i;
         const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|mix|remix|instrumental|a ?cappella|acapella|demo|acoustic|explicit|clean|feat|ft|featuring|session|take)\b/i;
-        const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album)\b/i;
+        const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album|reconfigured|reworked|reimagined)\b/i;
+        // Live recordings ("I Might Be Wrong (Live)", "Live at Wembley", "Alive 2007") but not "Live Through This"
+        const LIVE_RELEASE = /\blive (at|from|in|on|recordings?|sessions?|tour)\b|[(\[][^)\]]*\blive\b[^)\]]*[)\]]|\s?[-–—:]\s.*\blive\b|\bunplugged\b|\bin concert\b|\balive (19|20)\d\d\b|\bsessions\b/i;
+        // Best-ofs and box sets ("Musique, Vol. 1 (1993-2005)", "OKNOTOK 1997 2017"), bonus discs and playlists
+        const COMPILATION = /\b(greatest hits|best of|the singles|collection|anthology|essentials?|rarities|b-?sides|hits|playlist)\b|\b(19|20)\d\d[\s\-–]+(19|20)\d\d\b|\bdis[ck] ?\d\b|\bthe (early|later) years\b/i;
         // Drops "(Deluxe Edition)", "[Remastered 2011]", " - Live" and the like when they only describe the version
         const stripVersionTags = (title, words) => (title || '')
             .replace(/\s*[(\[]([^)\]]*)[)\]]/g, (m, inner) => (words.test(inner) || /^with\s/i.test(inner) ? '' : m))
             .replace(/\s+-\s+([^-]+)$/, (m, inner) => (words.test(inner) ? '' : m))
             .trim();
         const albumCore = (name) => stripVersionTags((name || '').replace(/ - (single|ep)$/i, ''), EDITION_WORDS)
-            .replace(/\s+(deluxe( edition| version)?|expanded edition|special edition|platinum edition|anniversary edition|remastered)$/i, '');
-        // 'album', 'ep', 'single' or 'other' (remix packs, karaoke, instrumental versions...)
+            .replace(/\s+(deluxe( edition| version)?|expanded edition|special edition|platinum edition|anniversary edition|remastered)$/i, '')
+            // Anniversary reissues: "Animals 50" is an edition of "Animals"
+            .replace(/\s+(10|20|25|30|40|50|60)(th)?$/i, '');
+        // 'album', 'ep', 'single' or 'other' (live albums, compilations, remix packs, karaoke, instrumental versions...)
         const releaseKind = (r) => {
             const name = r.collectionName || '';
             if (/ - single$/i.test(name)) return 'single';
             if (/ - ep$/i.test(name)) return 'ep';
             if ((r.trackCount || 0) < MIN_ALBUM_TRACKS) return (r.trackCount || 0) <= 3 ? 'single' : 'ep';
-            if (NOT_AN_ALBUM.test(name)) return 'other';
+            if (NOT_AN_ALBUM.test(name) || LIVE_RELEASE.test(name) || COMPILATION.test(name)) return 'other';
             return 'album';
         };
         const releaseLabel = (r) => {
@@ -337,11 +440,13 @@
             const tracks = r.trackCount ? `${r.trackCount} track${r.trackCount !== 1 ? 's' : ''}` : '';
             return [kind, year, tracks].filter(Boolean).join(' · ');
         };
-        // Which of two editions to keep: the plain title over "(Deluxe)" etc., explicit over clean, more tracks, then older
+        // Which of two editions to keep: the plain title over "(Deluxe)" etc., then the fewest edition words ("Soundtrack"
+        // over "The Complete Edition (Soundtrack)"), explicit over clean, more tracks, then older
         const betterEdition = (a, b) => {
             const plain = (r) => (albumCore(r.collectionName) === (r.collectionName || '').trim() ? 0 : 1);
+            const editionWords = (r) => ((r.collectionName || '').match(new RegExp(EDITION_WORDS.source, 'gi')) || []).length;
             const cleaned = (r) => (r.collectionExplicitness === 'cleaned' ? 1 : 0);
-            return plain(a) - plain(b) || cleaned(a) - cleaned(b) || (b.trackCount || 0) - (a.trackCount || 0)
+            return plain(a) - plain(b) || editionWords(a) - editionWords(b) || cleaned(a) - cleaned(b) || (b.trackCount || 0) - (a.trackCount || 0)
                 || new Date(a.releaseDate || 0) - new Date(b.releaseDate || 0);
         };
         // Real albums only, one per edition, in their original order
@@ -369,40 +474,16 @@
         };
         // ── end catalogue cleanup ────────────────────────────────────────────────────
 
-        const extractDominantColor = async (imageUrl) => {
-            return new Promise((resolve) => {
-                const img = new Image();
-                img.crossOrigin = 'Anonymous';
-                img.onload = () => {
-                    try {
-                        const canvas = document.createElement('canvas');
-                        const ctx = canvas.getContext('2d');
-                        canvas.width = 50;
-                        canvas.height = 50;
-                        ctx.drawImage(img, 0, 0, 50, 50);
-                        const data = ctx.getImageData(10, 10, 30, 30).data;
-
-                        let r = 0, g = 0, b = 0;
-                        for (let i = 0; i < data.length; i += 4) {
-                            r += data[i];
-                            g += data[i + 1];
-                            b += data[i + 2];
-                        }
-                        const pixels = data.length / 4;
-                        resolve(`rgb(${Math.floor(r / pixels)}, ${Math.floor(g / pixels)}, ${Math.floor(b / pixels)})`);
-                    } catch (e) {
-                        resolve('#ff0080');
-                    }
-                };
-                img.onerror = () => resolve('#ff0080');
-                img.src = imageUrl;
-            });
+        // Live takes and medleys make poor answers (guessable only by luck). They stay in the list of songs to guess.
+        const POOR_ANSWER = /[(\[][^)\]]*\blive\b|\s-\s.*\blive\b|\blive (at|from|in)\b|\s\/\s|\bmedley\b/i;
+        const pickAnswer = (songs) => {
+            const good = songs.filter(s => !POOR_ANSWER.test(s.name || ''));
+            const pool = good.length ? good : songs;
+            return pool[Math.floor(Math.random() * pool.length)];
         };
 
-        const getRandomColor = () => {
-            const colors = ['#ff0080', '#7928ca', '#00dfd8', '#ff6b6b', '#4ecdc4', '#45b7d1', '#f9ca24', '#6c5ce7'];
-            return colors[Math.floor(Math.random() * colors.length)];
-        };
+        // Background when no covers are on screen
+        const DEFAULT_BG = ['#1d4ed8', '#0d9488'];
 
         // LocalStorage helper with quota handling
         const storage = {
@@ -549,7 +630,7 @@
 
             const [currentGuess, setCurrentGuess] = useState('');
             const [selectedSongIndex, setSelectedSongIndex] = useState(0);
-            const [bgColors, setBgColors] = useState([getRandomColor(), getRandomColor()]);
+            const [bgColors, setBgColors] = useState(DEFAULT_BG);
             const [recentGames, setRecentGames] = useState([]);
             const [pinnedGames, setPinnedGames] = useState([]);
             const [expandedGame, setExpandedGame] = useState(null);
@@ -568,7 +649,7 @@
             const rymLists = rym ? rym.lists : null;
             const [rymCollapsed, setRymCollapsed] = useState(() => storage.get('guesser_recommended_collapsed', false));
             const dropdownRef = useRef(null);
-            const colorCache = useRef({});
+            const errorTimerRef = useRef(null);
             // Off by default: only full albums, one per edition. On: every single, EP, remix pack and edition.
             const [showAllReleases, setShowAllReleases] = useState(() => storage.get('guesser_show_all_releases', false));
             // Each album's songs, fetched once per visit, so replaying a setup doesn't download it all again
@@ -610,77 +691,7 @@
                 }
             }, [initialLoad]);
 
-            // Update background colors based on last two selected albums (not guesses)
-            useEffect(() => {
-                if (gameState.stage === 'selectAlbums' && gameState.selectedAlbums.length >= 2) {
-                    const lastTwo = gameState.selectedAlbums.slice(-2);
-                    const getAlbumColor = async (album) => {
-                        if (colorCache.current[album.artworkUrl100]) {
-                            return colorCache.current[album.artworkUrl100];
-                        }
-                        const color = await extractDominantColor(album.artworkUrl100);
-                        colorCache.current[album.artworkUrl100] = color;
-                        return color;
-                    };
-
-                    Promise.all([getAlbumColor(lastTwo[0]), getAlbumColor(lastTwo[1])]).then(colors => {
-                        setBgColors(colors);
-                    });
-                } else if (gameState.stage === 'selectAlbums' && gameState.selectedAlbums.length === 1) {
-                    const getAlbumColor = async (album) => {
-                        if (colorCache.current[album.artworkUrl100]) {
-                            return colorCache.current[album.artworkUrl100];
-                        }
-                        const color = await extractDominantColor(album.artworkUrl100);
-                        colorCache.current[album.artworkUrl100] = color;
-                        return color;
-                    };
-
-                    getAlbumColor(gameState.selectedAlbums[0]).then(color => {
-                        setBgColors([color, getRandomColor()]);
-                    });
-                }
-            }, [gameState.selectedAlbums, gameState.stage]);
-
-            // While playing, two random albums from the pool (never the answer's) seed the background
-            const poolArtwork = useMemo(() => {
-                const target = gameState.targetSong;
-                if (!target) return [];
-                const byAlbum = new Map();
-                for (const song of gameState.allSongs) {
-                    if (song.albumId !== target.albumId && song.artwork && !byAlbum.has(song.albumId)) byAlbum.set(song.albumId, song.artwork);
-                }
-                const arts = [...byAlbum.values()];
-                for (let i = arts.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [arts[i], arts[j]] = [arts[j], arts[i]];
-                }
-                return [arts[0] || null, arts[1] || null];
-            }, [gameState.targetSong, gameState.allSongs]);
-
-            // Background while playing: pool albums at first, then the covers of your last two
-            // guesses, and the answer's cover once it's revealed
-            useEffect(() => {
-                if (gameState.stage !== 'playing' || !gameState.targetSong) return;
-                const target = gameState.targetSong;
-                const guessArt = gameState.guesses.map(g => g.song.artwork);
-                let arts;
-                if (gameState.gameOver && (gameState.won || showAnswer)) {
-                    const other = guessArt.filter(a => a !== target.artwork).pop() || poolArtwork[0];
-                    arts = [target.artwork, other];
-                } else {
-                    arts = [...poolArtwork, ...guessArt].slice(-2);
-                }
-                const colorFor = async (url) => {
-                    if (!url) return getRandomColor();
-                    if (!colorCache.current[url]) colorCache.current[url] = await extractDominantColor(url);
-                    return colorCache.current[url];
-                };
-                let cancelled = false;
-                Promise.all(arts.map(colorFor)).then(colors => { if (!cancelled) setBgColors(colors); });
-                return () => { cancelled = true; };
-            }, [gameState.stage, gameState.targetSong, gameState.guesses, gameState.gameOver, gameState.won, showAnswer, poolArtwork]);
-
+            
             // Songs matching the current guess. Words have to match from their start ("zzzz" doesn't find
             // "Bzzzz"), and the best match comes first: the exact title, then titles starting with what was
             // typed, then titles with a word starting with it.
@@ -804,8 +815,9 @@
                     storage.set('guesser_recent_games', updatedRecent);
                 } else {
                     if (pinnedGames.length >= MAX_PINNED) {
+                        clearTimeout(errorTimerRef.current);
                         setSearchState(s => ({ ...s, error: 'You can pin up to 8 games.' }));
-                        setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
+                        errorTimerRef.current = setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                         return;
                     }
 
@@ -892,11 +904,13 @@
 
             const searchArtist = async () => {
                 if (!searchState.artistName.trim()) {
+                    clearTimeout(errorTimerRef.current);
                     setSearchState(s => ({ ...s, error: 'Type an artist name first.' }));
-                    setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
+                    errorTimerRef.current = setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                     return;
                 }
 
+                clearTimeout(errorTimerRef.current);
                 setSearchState(s => ({ ...s, loading: true, error: '', suggestions: [], page: 0 }));
 
                 try {
@@ -931,11 +945,13 @@
 
             const selectArtist = async (artist) => {
                 if (gameState.selectedArtists.find(a => a.artistId === artist.artistId)) {
+                    clearTimeout(errorTimerRef.current);
                     setSearchState(s => ({ ...s, error: 'That artist is already in your game.' }));
-                    setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
+                    errorTimerRef.current = setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                     return;
                 }
 
+                clearTimeout(errorTimerRef.current);
                 setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'albums', loadingId: 'artist:' + artist.artistId, error: '' }));
 
                 try {
@@ -979,6 +995,44 @@
             const toggleShowAllReleases = () => {
                 setShowAllReleases(v => { storage.set('guesser_show_all_releases', !v); return !v; });
             };
+
+            // Two albums from the whole game, picked at random once per round. The answer's album can be one of them,
+            // so the background gives nothing away.
+            const poolArtwork = useMemo(() => {
+                if (!gameState.targetSong) return [];
+                const arts = [...new Set(gameState.allSongs.map(s => s.artwork).filter(Boolean))];
+                for (let i = arts.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [arts[i], arts[j]] = [arts[j], arts[i]];
+                }
+                return arts.slice(0, 2);
+            }, [gameState.targetSong, gameState.allSongs]);
+
+            // The background follows the covers on screen: your saved and recent games on the start screen, the albums
+            // you tick (then the ones listed) when picking, and while playing your last two guesses (the answer once
+            // it's shown), with two albums from the game before the first guess.
+            const bgCovers = (() => {
+                const st = gameState.stage;
+                if (st === 'playing' && gameState.targetSong) {
+                    const target = gameState.targetSong;
+                    const guessArt = gameState.guesses.map(g => g.song.artwork).reverse();
+                    if (gameState.gameOver && (gameState.won || showAnswer)) return [target.artwork, ...guessArt, ...poolArtwork];
+                    return [...guessArt, ...poolArtwork];
+                }
+                if (st === 'selectAlbums' || st === 'addArtist') {
+                    const ticked = gameState.selectedAlbums.map(a => a.artworkUrl100).reverse();
+                    const tabArtists = selectedArtistTab === -1 ? gameState.selectedArtists : [gameState.selectedArtists[selectedArtistTab]].filter(Boolean);
+                    const listed = tabArtists.flatMap(ar => visibleAlbums(ar.artistId)).map(a => a.artworkUrl100);
+                    return [...ticked, ...listed];
+                }
+                return [...pinnedGames, ...recentGames].map(g => g.albumArt);
+            })();
+            const bgKey = bgCovers.filter(Boolean).slice(0, 8).join('|');
+            useEffect(() => {
+                let cancelled = false;
+                coverPair(bgCovers).then(pair => { if (!cancelled) setBgColors(pair || DEFAULT_BG); });
+                return () => { cancelled = true; };
+            }, [bgKey]);
 
             const toggleAlbumSelection = (album) => {
                 const isSelected = gameState.selectedAlbums.find(a => a.collectionId === album.collectionId);
@@ -1106,6 +1160,7 @@
             };
 
             const loadGameConfig = async (artists, albums, loadingId = null) => {
+                clearTimeout(errorTimerRef.current);
                 setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'songs', loadingCount: albums.length, loadingId, error: '' }));
 
                 try {
@@ -1134,7 +1189,7 @@
                         return;
                     }
 
-                    const randomSong = songs[Math.floor(Math.random() * songs.length)];
+                    const randomSong = pickAnswer(songs);
                     setGameState(s => ({
                         ...s,
                         allSongs: songs,
@@ -1156,8 +1211,9 @@
 
             const startGame = async () => {
                 if (gameState.selectedAlbums.length === 0) {
+                    clearTimeout(errorTimerRef.current);
                     setSearchState(s => ({ ...s, error: 'Pick at least one album first.' }));
-                    setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
+                    errorTimerRef.current = setTimeout(() => setSearchState(s => ({ ...s, error: '' })), 3000);
                     return;
                 }
 
@@ -1178,12 +1234,6 @@
 
                 setIsSubmittingGuess(true);
 
-                let albumColor = colorCache.current[song.artwork];
-                if (!albumColor) {
-                    albumColor = await extractDominantColor(song.artwork);
-                    colorCache.current[song.artwork] = albumColor;
-                }
-
                 const durationDiff = song.duration - gameState.targetSong.duration;
                 const dateDiff = new Date(song.releaseDate) - new Date(gameState.targetSong.releaseDate);
                 const trackDiff = song.trackNumber - gameState.targetSong.trackNumber;
@@ -1203,8 +1253,7 @@
                     artistMatch: gameState.selectedArtists.length > 1
                         ? (song.artistName === gameState.targetSong.artistName ? 'correct' : 'far')
                         : null,
-                    albumMatch: song.albumId === gameState.targetSong.albumId ? 'correct' : 'far',
-                    albumColor: albumColor
+                    albumMatch: song.albumId === gameState.targetSong.albumId ? 'correct' : 'far'
                 };
 
                 const newGuesses = [...gameState.guesses, guess];
@@ -1240,7 +1289,7 @@
 
             const playAgain = () => {
                 if (gameState.allSongs.length === 0) return;
-                const randomSong = gameState.allSongs[Math.floor(Math.random() * gameState.allSongs.length)];
+                const randomSong = pickAnswer(gameState.allSongs);
                 setGameState(s => ({
                     ...s,
                     targetSong: randomSong,
@@ -1263,10 +1312,8 @@
                     gameOver: false,
                     won: false
                 });
-                setBgColors([getRandomColor(), getRandomColor()]);
                 setShowAnswer(false);
                 setSelectedArtistTab(0);
-                colorCache.current = {};
             };
 
             // Back during a game: free before the first guess, a loss after it (otherwise leaving would dodge one)
@@ -1282,6 +1329,37 @@
                 }
                 startOver();
             };
+
+            // Back from the album picker: back to the start screen, dropping the picks
+            const backToStart = () => {
+                setEditingGame(null);
+                setSearchState(s => ({ ...s, artistName: '', suggestions: [], error: '', page: 0 }));
+                setGameState(s => ({ ...s, stage: 'recentGames', selectedArtists: [], selectedAlbums: [], artistAlbums: {} }));
+            };
+
+            // The browser's Back button (or swiping back) does what the page's own Back button does. Every screen shares
+            // one address, so while you're past the start screen there's one extra history entry: Back uses it up and
+            // runs this screen's Back, and it's added again if you're still past the start screen (say "Leave This
+            // Game?" is showing).
+            const pageBack = () => {
+                if (gameState.stage === 'playing') leaveGame();
+                else if (gameState.stage === 'selectAlbums') backToStart();
+                else if (gameState.stage === 'addArtist') setGameState(s => ({ ...s, stage: 'selectAlbums' }));
+            };
+            const pageBackRef = useRef(pageBack);
+            pageBackRef.current = pageBack;
+            const [historyPops, setHistoryPops] = useState(0);
+            useEffect(() => {
+                const onPop = () => { pageBackRef.current(); setHistoryPops(n => n + 1); };
+                window.addEventListener('popstate', onPop);
+                return () => window.removeEventListener('popstate', onPop);
+            }, []);
+            useEffect(() => {
+                const away = gameState.stage !== 'recentGames';
+                const marked = !!(history.state && history.state.usicStep);
+                if (away && !marked) history.pushState({ usicStep: true }, '');
+                else if (!away && marked) history.back();
+            }, [gameState.stage, historyPops]);
 
             const confirmLeaveGame = () => {
                 const newStats = { ...stats };
@@ -1333,16 +1411,19 @@
 
             const generateShareText = () => {
                 const guessCount = gameState.won ? gameState.guesses.length : 'X';
-                let text = `🎵 Guesser ${guessCount}/${MAX_GUESSES}\n\n`;
+                const names = gameState.selectedArtists.map(a => a.artistName);
+                const who = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+                let text = `🎵 Guesser${who ? ` · ${who}` : ''} ${guessCount}/${MAX_GUESSES}\n\n`;
 
                 gameState.guesses.forEach(guess => {
                     const duration = guess.durationMatch === 'correct' ? '🟩' : guess.durationMatch === 'close' ? '🟨' : '⬛';
                     const date = guess.dateMatch === 'correct' ? '🟩' : guess.dateMatch === 'close' ? '🟨' : '⬛';
                     const track = guess.trackMatch === 'correct' ? '🟩' : guess.trackMatch === 'close' ? '🟨' : '⬛';
+                const album = guess.albumMatch === 'correct' ? '🟩' : '⬛';
                     const artist = gameState.selectedArtists.length > 1
                         ? (guess.artistMatch === 'correct' ? '🟩' : '⬛')
                         : '';
-                    text += `${duration}${date}${track}${artist}\n`;
+                    text += `${duration}${date}${track}${album}${artist}\n`;
                 });
 
                 if (gameState.won) {
@@ -1351,7 +1432,8 @@
                     text += `\n❌ Failed`;
                 }
 
-                return text;
+                const site = location.protocol === 'https:' ? location.origin : 'https://usic-tools.vercel.app';
+                return `${text}\n${site}/guesser`;
             };
 
             const copyToClipboard = () => {
@@ -1705,20 +1787,20 @@
 
                                                 <div className="space-y-4">
                                                     <label className="block text-xs font-semibold uppercase tracking-wider text-white/50">Search for an artist</label>
-                                                    <div className="flex gap-3">
+                                                    <div className="flex gap-2 sm:gap-3">
                                                         <input
                                                             type="text"
                                                             value={searchState.artistName}
                                                             onChange={(e) => setSearchState(s => ({ ...s, artistName: e.target.value }))}
                                                             onKeyPress={(e) => e.key === 'Enter' && searchArtist()}
                                                             placeholder="The Beatles, Kanye West..."
-                                                            className="flex-1 px-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
+                                                            className="flex-1 min-w-0 px-4 sm:px-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                                             disabled={searchState.loading}
                                                         />
                                                         <button
                                                             onClick={searchArtist}
                                                             disabled={searchState.loading}
-                                                            className="px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-2"
+                                                            className="flex-shrink-0 px-4 sm:px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-2"
                                                         >
                                                             {searchState.loading ? <Loader2 className="w-5 h-5" /> : <Search className="w-5 h-5" />}
                                                             {searchState.loading ? 'Searching…' : 'Search'}
@@ -1790,11 +1872,7 @@
 
                                     {/* Header row: back + title */}
                                     <div className="flex items-center gap-3 mb-6">
-                                        <button onClick={() => {
-                                            setEditingGame(null);
-                                            setSearchState(s => ({ ...s, artistName: '', suggestions: [], error: '', page: 0 }));
-                                            setGameState(s => ({ ...s, stage: 'recentGames', selectedArtists: [], selectedAlbums: [], artistAlbums: {} }));
-                                        }} className="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
+                                        <button onClick={backToStart} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
                                             <ArrowLeft className="w-6 h-6 text-white" />
                                         </button>
                                         <div className="flex-1">
@@ -1911,6 +1989,9 @@
                                                         </button>
                                                     </div>
                                                 </div>
+                                                {rymRatings.size > 0 && (
+                                                    <p className="text-amber-300/80 text-sm mb-3">Albums you rated on RYM start ticked. Tap any album to add or remove it.</p>
+                                                )}
                                                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
                                                     {albums.map((album) => {
                                                         const isSelected = gameState.selectedAlbums.find(a => a.collectionId === album.collectionId);
@@ -1918,11 +1999,13 @@
                                                             <button
                                                                 key={album.collectionId}
                                                                 onClick={() => toggleAlbumSelection(album)}
-                                                                className={`p-3 rounded-xl transition-all border-2 ${isSelected
-                                                                        ? 'bg-white/20 border-white/50 scale-95'
+                                                                aria-pressed={!!isSelected}
+                                                                className={`relative p-3 rounded-xl transition-all border-2 ${isSelected
+                                                                        ? 'bg-white/20 border-white'
                                                                         : 'bg-white/5 border-white/10 hover:bg-white/10'
                                                                     }`}
                                                             >
+                                                                {isSelected && <SelectedTick />}
                                                                 <img src={album.artworkUrl100} alt={album.collectionName} className="w-full aspect-square rounded-lg mb-2 object-cover" loading="lazy" />
                                                                 <p className="text-white font-medium text-sm text-center line-clamp-2">{album.collectionName}</p>
                                                                 <p className="text-gray-400 text-xs text-center mt-1">{releaseLabel(album)}</p>
@@ -1944,7 +2027,7 @@
                                     <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-8 shadow-2xl border border-white/10">
                                         {/* Header */}
                                         <div className="flex items-center gap-3 mb-6">
-                                            <button onClick={() => setGameState(s => ({ ...s, stage: 'selectAlbums' }))} className="p-2 hover:bg-white/10 rounded-lg transition-colors">
+                                            <button onClick={() => setGameState(s => ({ ...s, stage: 'selectAlbums' }))} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors">
                                                 <ArrowLeft className="w-6 h-6 text-white" />
                                             </button>
                                             <div className="flex-1">
@@ -1980,14 +2063,14 @@
                                                     onChange={(e) => setSearchState(s => ({ ...s, artistName: e.target.value }))}
                                                     onKeyPress={(e) => e.key === 'Enter' && searchArtist()}
                                                     placeholder="Search for an artist..."
-                                                    className="flex-1 px-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
+                                                    className="flex-1 min-w-0 px-4 sm:px-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
                                                     disabled={searchState.loading}
                                                     autoFocus
                                                 />
                                                 <button
                                                     onClick={searchArtist}
                                                     disabled={searchState.loading}
-                                                    className="px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-2"
+                                                    className="flex-shrink-0 px-4 sm:px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-2"
                                                 >
                                                     {searchState.loading ? <Loader2 className="w-5 h-5" /> : <Search className="w-5 h-5" />}
                                                     {searchState.loading ? 'Searching…' : 'Search'}
