@@ -1072,7 +1072,7 @@ onClose();
 return (
 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
 <div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-md w-full border border-white/20 shadow-2xl">
-<h3 className="text-2xl font-bold text-white uppercase tracking-wide mb-4">{title}</h3>
+<h3 className="text-2xl font-bold text-white mb-4">{title}</h3>
 {message && <p className="text-gray-300 mb-6">{message}</p>}
 {fields ? (
 <form onSubmit={handleSubmit} className="space-y-4">
@@ -1250,7 +1250,7 @@ return (
 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
 <div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-lg w-full border border-white/20 shadow-2xl">
 <div className="flex items-center justify-between mb-4">
-<h3 className="text-2xl font-bold text-white uppercase tracking-wide">Send to Tier List</h3>
+<h3 className="text-2xl font-bold text-white">Send to Tier List</h3>
 <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-lg">
 <X className="w-6 h-6 text-white" />
 </button>
@@ -3375,8 +3375,8 @@ className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium te
 <button onClick={backFromSearch} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors">
 <ArrowLeft className="w-6 h-6 text-white" />
 </button>
-<h2 className="text-2xl font-bold text-white uppercase tracking-wide">
-Search for {state.mode === 'artist' ? 'an artist' : 'an album'}
+<h2 className="text-2xl font-bold text-white">
+Search for {state.mode === 'artist' ? 'an Artist' : 'an Album'}
 </h2>
 </div>
 
@@ -3600,7 +3600,7 @@ Add artist
 <ArrowLeft className="w-6 h-6 text-white" />
 </button>
 <div className="flex-1">
-<h2 className="text-2xl font-bold text-white uppercase tracking-wide">Select Albums</h2>
+<h2 className="text-2xl font-bold text-white">Select Albums</h2>
 <p className="text-gray-300 text-sm mt-1">Choose which albums to include</p>
 </div>
 </div>
@@ -3992,7 +3992,7 @@ Add Another Album
 <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
 <div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-md w-full border border-white/20 shadow-2xl">
 <div className="flex items-center justify-between mb-6">
-<h3 className="text-2xl font-bold text-white uppercase tracking-wide">Import from Bandcamp</h3>
+<h3 className="text-2xl font-bold text-white">Import from Bandcamp</h3>
 <button
 onClick={closeUrlImport}
 aria-label="Close"
@@ -4114,7 +4114,7 @@ onclick="if(event.target===this){this.classList.add('hidden');document.body.styl
 <div class="rounded-3xl p-6 shadow-2xl"
 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
 <div class="flex items-center justify-between mb-4">
-<h3 class="text-2xl font-bold text-white uppercase tracking-wide">Help</h3>
+<h3 class="text-2xl font-bold text-white">Help</h3>
 <button
 onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
 class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"

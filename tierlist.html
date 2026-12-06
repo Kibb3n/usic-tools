@@ -2223,7 +2223,7 @@
                     {modeWarningOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Switch Mode</h3>
+                                <h3 className="text-xl font-bold text-white mb-4">Switch Mode</h3>
                                 <p className="text-white mb-6">{songsMode ? "Switching back to Album mode will move all items to unranked." : "Switching to Songs mode will convert albums to tracks and move them to unranked."}</p>
                                 <div className="flex gap-3">
                                     <button onClick={() => setModeWarningOpen(false)} className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg">Cancel</button>
@@ -2237,7 +2237,7 @@
                     {createTileModalOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Create Custom Tile</h3>
+                                <h3 className="text-xl font-bold text-white mb-4">Create Custom Tile</h3>
                                 <div className="space-y-4 mb-6">
                                     <div>
                                         <label className="block text-white text-sm font-medium mb-2">Title</label>
@@ -2263,7 +2263,7 @@
                     {showConfirm && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">Clear all items?</h3>
+                                <h3 className="text-xl font-bold text-white mb-3">Clear All Items?</h3>
                                 <p className="text-gray-400 mb-6">This will remove all items from every tier.</p>
                                 <div className="flex gap-3">
                                     <button
@@ -2287,7 +2287,7 @@
                     {confirmModal && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">{confirmModal.title}</h3>
+                                <h3 className="text-xl font-bold text-white mb-3">{confirmModal.title}</h3>
                                 <p className="text-gray-400 mb-6">{confirmModal.message}</p>
                                 <div className="flex gap-3">
                                     <button
@@ -2307,7 +2307,7 @@
                     {alertModal && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={closeAlert}>
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-3">{alertModal.title}</h3>
+                                <h3 className="text-xl font-bold text-white mb-3">{alertModal.title}</h3>
                                 <p className="text-gray-400 mb-6">{alertModal.message}</p>
                                 <button onClick={closeAlert} className="w-full px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors">OK</button>
                             </div>
@@ -2318,7 +2318,7 @@
                     {renameModalOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                             <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white uppercase tracking-wide mb-4">Rename {songsMode ? 'Song' : 'Album'}</h3>
+                                <h3 className="text-xl font-bold text-white mb-4">Rename {songsMode ? 'Song' : 'Album'}</h3>
                                 <div className="mb-6">
                                     <label className="block text-white text-sm font-medium mb-2">Title</label>
                                     <input type="text" value={renameTitle} onChange={e => setRenameTitle(e.target.value)} onKeyPress={e => e.key === 'Enter' && confirmRename()} className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" autoFocus />
@@ -2889,7 +2889,7 @@
             <div class="rounded-3xl p-6 shadow-2xl"
                 style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);backdrop-filter:blur(40px);">
                 <div class="flex items-center justify-between mb-4">
-                    <h3 class="text-2xl font-bold text-white uppercase tracking-wide">Help</h3>
+                    <h3 class="text-2xl font-bold text-white">Help</h3>
                     <button
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
