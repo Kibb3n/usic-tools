@@ -816,17 +816,10 @@
         };
 
         // ── Shared page header ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
-        // The logo, then on the right Back (when there's a step to go back to), the tool's own buttons and Help. The buttons stay together: beside the logo when they fit, on their own row below it when they don't.
+        // The logo, then on the right Back (when there's a step to go back to) and the tool's own buttons. The buttons stay together: beside the logo when they fit, on their own row below it when they don't. Help isn't here: it's the round ⓘ button in the bottom right corner.
         // Toolbar buttons all use TOOLBAR_BTN (icon and label; the label hides on phones) or TOOLBAR_ICON_BTN (icon only).
         const TOOLBAR_BTN = 'h-10 px-3 lg:px-4 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
         const TOOLBAR_ICON_BTN = 'h-10 w-10 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
-        const openHelp = () => {
-            const modal = document.getElementById('helpModal');
-            if (!modal) return;
-            modal.classList.remove('hidden');
-            document.body.style.overflow = 'hidden';
-            if (window.openHelpInit) window.openHelpInit('helpModal', 'helpSearch');
-        };
         function ToolHeader({ onBack, children }) {
             // Stays at the top while scrolling when it's one row. When the buttons wrap onto more rows (phones, with a
             // lot of buttons) it scrolls away instead, so it doesn't take up a big part of a small screen.
@@ -853,15 +846,36 @@
                                 </button>
                             )}
                             {children}
-                            <button onClick={openHelp} className={TOOLBAR_ICON_BTN} aria-label="Help" title="Help">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                            </button>
                         </div>
                     </div>
                 </header>
             );
         }
         // ── end shared page header ───────────────────────────────────────────────────
+        // ── Shared keyboard shortcuts ── the same in ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+        // The usual keys for the usual jobs, so nothing here fights the browser: Ctrl, or ⌘ on a Mac (Ctrl works there too).
+        // Undo is Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z (⇧⌘Z on a Mac, where ⌘Y is the browser's history) and Ctrl+S saves
+        // a file. Anything else is a single letter with no Ctrl or ⌘, which browsers leave alone. Nothing fires while
+        // typing in a text box (so Ctrl+Z there undoes the typing) or while a dialog or the help is open.
+        const IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+        const KEY_LABELS = IS_MAC ? { undo: '⌘Z', redo: '⇧⌘Z', save: '⌘S' } : { undo: 'Ctrl+Z', redo: 'Ctrl+Y', save: 'Ctrl+S' };
+        // Which shortcut a key press is: 'undo', 'redo', 'save', a single lower-case letter, or null for none
+        const shortcutFor = (e) => {
+            const t = e.target;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return null;
+            if (document.querySelector('.fixed.inset-0.z-50:not(.hidden)')) return null;
+            if (e.altKey) return null;
+            const key = (e.key || '').toLowerCase();
+            if (e.ctrlKey !== e.metaKey && (e.ctrlKey || IS_MAC)) {
+                if (key === 'z') return e.shiftKey ? 'redo' : 'undo';
+                if (key === 'y' && !e.shiftKey && e.ctrlKey) return 'redo';
+                if (key === 's' && !e.shiftKey) return 'save';
+                return null;
+            }
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || !/^[a-z]$/.test(key)) return null;
+            return key;
+        };
+        // ── end shared keyboard shortcuts ─────────────────────────────────────────────
 
         // Year boxes take digits only, at most 4 ("abc99999" becomes "9999")
         const yearInput = (v) => String(v || '').replace(/\D/g, '').slice(0, 4);
@@ -1639,27 +1653,6 @@
                     setFuture(newFuture);
                 }
             }, [future, grid, aboutYouGrid, title, bgColor]);
-
-            // Keyboard shortcuts
-            useEffect(() => {
-                const handleKeyDown = (e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'z') {
-                        e.preventDefault();
-                        if (e.shiftKey) {
-                            redo();
-                        } else {
-                            undo();
-                        }
-                    }
-                    if ((e.metaKey || e.ctrlKey) && e.key === 'y') {
-                        e.preventDefault();
-                        redo();
-                    }
-                };
-
-                window.addEventListener('keydown', handleKeyDown);
-                return () => window.removeEventListener('keydown', handleKeyDown);
-            }, [undo, redo]);
 
             const normalizeString = useCallback((str) => {
                 return str.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -2774,6 +2767,20 @@
                 URL.revokeObjectURL(url);
             }, [layout, gridWidth, gridHeight, title, titleColor, bgColor, showTitles, grid, aboutYouGrid, charts, currentChartId]);
 
+            // Keyboard shortcuts (see the shared block): undo, redo, Ctrl+S for a backup file and I for the image.
+            // Below the functions they call, so each press uses the chart as it is now.
+            useEffect(() => {
+                const handleKeyDown = (e) => {
+                    const action = shortcutFor(e);
+                    if (action === 'undo') { e.preventDefault(); undo(); }
+                    else if (action === 'redo') { e.preventDefault(); redo(); }
+                    else if (action === 'save') { e.preventDefault(); if (!e.repeat) exportData(); }
+                    else if (action === 'i') { e.preventDefault(); exportAsImage(); }
+                };
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [undo, redo, exportData, exportAsImage]);
+
             const importData = useCallback((event) => {
                 const file = event.target.files[0];
                 if (!file) return;
@@ -2902,7 +2909,7 @@
             return (
                 <div className="min-h-screen bg-black relative overflow-clip">
                     {placedNote && (
-                        <div role="status" className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-neutral-900/95 border border-white/15 text-white text-sm shadow-2xl max-w-[90vw] truncate">{placedNote}</div>
+                        <div role="status" data-keep-clear className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-neutral-900/95 border border-white/15 text-white text-sm shadow-2xl max-w-[90vw] truncate">{placedNote}</div>
                     )}
                     <AnimatedBackground colors={bgColors} />
 
@@ -3231,16 +3238,16 @@
                                     )}
                                 </div>
 
-                                <button onClick={undo} disabled={history.length === 0} aria-label="Undo" className={TOOLBAR_ICON_BTN} title="Undo (Ctrl+Z)">
+                                <button onClick={undo} disabled={history.length === 0} aria-label="Undo" className={TOOLBAR_ICON_BTN} title={`Undo (${KEY_LABELS.undo})`}>
                                     <Undo className="w-4 h-4" />
                                 </button>
-                                <button onClick={redo} disabled={future.length === 0} aria-label="Redo" className={TOOLBAR_ICON_BTN} title="Redo (Ctrl+Y)">
+                                <button onClick={redo} disabled={future.length === 0} aria-label="Redo" className={TOOLBAR_ICON_BTN} title={`Redo (${KEY_LABELS.redo})`}>
                                     <Redo className="w-4 h-4" />
                                 </button>
-                                <button id="export-btn" onClick={exportAsImage} aria-label="Save as image" className={TOOLBAR_BTN} title="Save as Image">
+                                <button id="export-btn" onClick={exportAsImage} aria-label="Save as image" className={TOOLBAR_BTN} title="Save as Image (I)">
                                     <Photo className="w-4 h-4" /><span className="hidden lg:inline">Image</span>
                                 </button>
-                                <button onClick={exportData} aria-label="Export" className={TOOLBAR_BTN} title="Export chart data">
+                                <button onClick={exportData} aria-label="Export" className={TOOLBAR_BTN} title={`Export a backup file (${KEY_LABELS.save})`}>
                                     <Upload className="w-4 h-4" /><span className="hidden lg:inline">Export</span>
                                 </button>
                                 <label className={`${TOOLBAR_BTN} cursor-pointer focus-within:ring-2 focus-within:ring-white/60`} title="Import chart data">
@@ -4118,6 +4125,50 @@
 
         ReactDOM.render(<TopstersMode />, document.getElementById('root'));
     </script>
+    <!-- Help Button -->
+    <button id="helpBtn" aria-label="Help" title="Help"
+        onclick="document.getElementById('helpModal').classList.remove('hidden'); document.body.style.overflow='hidden'; window.openHelpInit('helpModal','helpSearch');"
+        class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
+        style="background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(20px); box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+    </button>
+    <script>
+    // The help button stays in the bottom right corner, but steps up out of the way of anything else down there
+    // (a Play Game or Start Ranking bar, a message), marked data-keep-clear, and comes back down when it's gone.
+    (function () {
+        var btn = document.getElementById('helpBtn');
+        var lift = 0, queued = false;
+        function place() {
+            queued = false;
+            // Where the button sits when it isn't lifted, worked out from its CSS so a lift that's still moving
+            // doesn't throw the sums off
+            var cs = getComputedStyle(btn);
+            var right = document.documentElement.clientWidth - parseFloat(cs.right);
+            var bottom = document.documentElement.clientHeight - parseFloat(cs.bottom);
+            var left = right - btn.offsetWidth, top = bottom - btn.offsetHeight;
+            var need = 0;
+            document.querySelectorAll('[data-keep-clear]').forEach(function (el) {
+                var r = el.getBoundingClientRect();
+                if (r.width && r.height && r.left < right && r.right > left && r.top < bottom && r.bottom > top) need = Math.max(need, Math.ceil(bottom - r.top + 8));
+            });
+            if (need !== lift) { lift = need; btn.style.translate = lift ? '0 ' + (-lift) + 'px' : ''; }
+        }
+        function soon() { if (!queued) { queued = true; requestAnimationFrame(place); } }
+        btn.style.transition = 'translate 0.2s ease, transform 0.2s ease, filter 0.2s ease';
+        window.addEventListener('scroll', soon, { passive: true });
+        window.addEventListener('resize', soon);
+        // Look again whenever the page changes: messages slide in (so once more after they've arrived), and covers
+        // loading or a page growing can move a bar without anything being added
+        new MutationObserver(function () { soon(); setTimeout(soon, 400); }).observe(document.body, { childList: true, subtree: true, attributes: true });
+        if (window.ResizeObserver) new ResizeObserver(soon).observe(document.body);
+        document.addEventListener('load', soon, true);
+        soon();
+    })();
+    </script>
+
     <!-- Help Modal -->
     <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
         style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);"
@@ -4127,7 +4178,7 @@
                 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
                 <div class="flex items-center justify-between mb-4">
                     <h3 class="text-2xl font-bold text-white">Help</h3>
-                    <button
+                    <button aria-label="Close help"
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
                         style="background: rgba(255,255,255,0.1);">
@@ -4143,115 +4194,114 @@
                 </div>
                 <div class="space-y-3 overflow-y-auto pr-1" style="max-height: 62vh;">
 
-
-                        <div data-help-section="overview" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    What is this?
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Topsters are grids of album covers showing off your favourites. They started on music forums like RateYourMusic and /mu/. Build one here and download it as an image.">Topsters are grids of album covers showing off your favourites. They started on music forums like RateYourMusic and /mu/. Build one here and download it as an image.</p><p data-help-text="Your charts save in your browser automatically.">Your charts save in your browser automatically.</p>
-                            </div>
+                    <div data-help-section="overview" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                How It Works
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="layouts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 16a1 1 0 011-1h4a1 1 0 011 1v3a1 1 0 01-1 1H5a1 1 0 01-1-1v-3zM14 16a1 1 0 011-1h4a1 1 0 011 1v3a1 1 0 01-1 1h-4a1 1 0 01-1-1v-3z"/></svg>
-                                    Layouts
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Pick one in the Options tab:">Pick one in the Options tab:</p><p data-help-text="<strong>Standard Grid:</strong> any size from 1×1 up to 12×12."><strong>Standard Grid:</strong> any size from 1×1 up to 12×12.</p><p data-help-text="<strong>Top 42:</strong> the classic /mu/ chart."><strong>Top 42:</strong> the classic /mu/ chart.</p><p data-help-text="<strong>Top 100:</strong> 100 slots, with the covers getting smaller the further down you go. Requires commitment."><strong>Top 100:</strong> 100 slots, with the covers getting smaller the further down you go. Requires commitment.</p><p data-help-text="<strong>About You:</strong> 24 labelled slots like Favourite Cover, Bad Day Cure, Overrated and Most Depressing. You can rename the labels too."><strong>About You:</strong> 24 labelled slots like Favourite Cover, Bad Day Cure, Overrated and Most Depressing. You can rename the labels too.</p>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="A topster is a grid of album covers, made to show off your favourites.">A topster is a grid of album covers, made to show off your favourites.</p><p data-help-text="<strong>1.</strong> Search for an album in the sidebar."><strong>1.</strong> Search for an album in the sidebar.</p><p data-help-text="<strong>2.</strong> Click it to put it in the next empty square, or drag it onto the square you want."><strong>2.</strong> Click it to put it in the next empty square, or drag it onto the square you want.</p><p data-help-text="<strong>3.</strong> When you’re done, press Image to download your grid and share it."><strong>3.</strong> When you’re done, press Image to download your grid and share it.</p><p data-help-text="Your charts save as you go, so you can come back to them later.">Your charts save as you go, so you can come back to them later.</p>
                         </div>
-                        <div data-help-section="searching" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 105 11a6 6 0 0012 0z"/></svg>
-                                    Adding albums
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from Deezer, with Apple Music filling in anything Deezer doesn't have. Duplicates are merged and albums without covers are left out."><strong>Search:</strong> type an album name, plus the artist or year to narrow it down. Results come from Deezer, with Apple Music filling in anything Deezer doesn't have. Duplicates are merged and albums without covers are left out.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's discography.</p><p data-help-text="<strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file."><strong>Paste and Upload:</strong> add your own cover image from your clipboard or a file.</p><p data-help-text="Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.">Click or tap a result to put it in the next empty slot, or drag it onto the slot you want. On a phone, press and hold a result, then drag it.</p>
-                            </div>
+                    </div>
+                    <div data-help-section="layouts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 16a1 1 0 011-1h4a1 1 0 011 1v3a1 1 0 01-1 1H5a1 1 0 01-1-1v-3zM14 16a1 1 0 011-1h4a1 1 0 011 1v3a1 1 0 01-1 1h-4a1 1 0 01-1-1v-3z"/></svg>
+                                Grid Styles
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="dragging" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>
-                                    Moving albums
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Drag a cover to another slot. Dropping it on a filled slot swaps the two, unless Replace album on drop is turned on.">Drag a cover to another slot. Dropping it on a filled slot swaps the two, unless Replace album on drop is turned on.</p><p data-help-text="On a phone, press and hold a cover to pick it up.">On a phone, press and hold a cover to pick it up.</p>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Choose one in the Options tab:">Choose one in the Options tab:</p><p data-help-text="<strong>Standard Grid:</strong> any size you like, up to 12 by 12."><strong>Standard Grid:</strong> any size you like, up to 12 by 12.</p><p data-help-text="<strong>Top 42:</strong> the classic 42-album chart."><strong>Top 42:</strong> the classic 42-album chart.</p><p data-help-text="<strong>Top 100:</strong> 100 albums, getting smaller as you go down."><strong>Top 100:</strong> 100 albums, getting smaller as you go down.</p><p data-help-text="<strong>About You:</strong> 24 squares with labels like Favourite Cover and Bad Day Cure. You can change the labels."><strong>About You:</strong> 24 squares with labels like Favourite Cover and Bad Day Cure. You can change the labels.</p>
                         </div>
-                        <div data-help-section="slotactions" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-                                    Editing slots
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Hover over a cover to rename or remove it, or right-click it for the same options. Renaming changes the name shown in the album list.">Hover over a cover to rename or remove it, or right-click it for the same options. Renaming changes the name shown in the album list.</p>
-                            </div>
+                    </div>
+                    <div data-help-section="searching" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11A6 6 0 105 11a6 6 0 0012 0z"/></svg>
+                                Adding Albums
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="display" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
-                                    Options
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Title and colours:</strong> set the chart title, the text colour and the background colour."><strong>Title and colours:</strong> set the chart title, the text colour and the background colour.</p><p data-help-text="<strong>Tile gap:</strong> the space between covers. Set it to 0 for a seamless mosaic."><strong>Tile gap:</strong> the space between covers. Set it to 0 for a seamless mosaic.</p><p data-help-text="<strong>Show album list:</strong> lists every album next to the grid."><strong>Show album list:</strong> lists every album next to the grid.</p><p data-help-text="<strong>Show numbers:</strong> numbers each slot."><strong>Show numbers:</strong> numbers each slot.</p><p data-help-text="<strong>Replace album on drop:</strong> dropping a cover on a filled slot replaces it instead of swapping."><strong>Replace album on drop:</strong> dropping a cover on a filled slot replaces it instead of swapping.</p>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Type an album name and press Search. Add the artist or year if you get too many results.">Type an album name and press Search. Add the artist or year if you get too many results.</p><p data-help-text="The Artists tab shows every album by one artist.">The Artists tab shows every album by one artist.</p><p data-help-text="Click a result to put it in the next empty square, or drag it onto any square. On a phone, press and hold it, then drag.">Click a result to put it in the next empty square, or drag it onto any square. On a phone, press and hold it, then drag.</p>
                         </div>
-                        <div data-help-section="multicharts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414A1 1 0 0121 8.414V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2"/></svg>
-                                    Multiple charts
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="The chart menu at the top of the page shows all your charts, and + New makes another. Use the pencil to rename a chart, the bin to delete it and the pin to keep it at the top.">The chart menu at the top of the page shows all your charts, and + New makes another. Use the pencil to rename a chart, the bin to delete it and the pin to keep it at the top.</p>
-                            </div>
+                    </div>
+                    <div data-help-section="custom" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true" class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                                Your Own Covers
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="export" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-                                    Exporting
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen."><strong>Image:</strong> downloads the chart as a PNG, exactly as it looks on screen.</p><p data-help-text="<strong>Export and Import:</strong> save the chart to a file or load one back. An imported file is added as a new chart, so the chart you have open is never replaced."><strong>Export and Import:</strong> save the chart to a file or load one back. An imported file is added as a new chart, so the chart you have open is never replaced.</p>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Can’t find a cover? Press Paste or Upload to add your own picture, then type its name. Your last 5 uploads stay in the sidebar so you can use them again.">Can’t find a cover? Press Paste or Upload to add your own picture, then type its name. Your last 5 uploads stay in the sidebar so you can use them again.</p>
                         </div>
-                        <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
-                                    Keyboard shortcuts
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <div class="flex items-center justify-between"><span data-help-text="Undo">Undo</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Ctrl/Cmd Z</kbd></div><div class="flex items-center justify-between"><span data-help-text="Redo">Redo</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Ctrl/Cmd Y</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close help">Close help</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Esc</kbd></div>
-                            </div>
+                    </div>
+                    <div data-help-section="dragging" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>
+                                Moving and Editing
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Drag a cover to move it. Drop it on another cover and they swap places.">Drag a cover to move it. Drop it on another cover and they swap places.</p><p data-help-text="On a phone, press and hold a cover, then drag it.">On a phone, press and hold a cover, then drag it.</p><p data-help-text="Hover over a cover (or right-click it) to rename or remove it. In About You you can change its label too.">Hover over a cover (or right-click it) to rename or remove it. In About You you can change its label too.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="display" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/></svg>
+                                Options
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="<strong>Title and colours:</strong> the name at the top, the text colour and the background colour."><strong>Title and colours:</strong> the name at the top, the text colour and the background colour.</p><p data-help-text="<strong>Tile gap:</strong> the space between covers. Set it to 0 for no gaps."><strong>Tile gap:</strong> the space between covers. Set it to 0 for no gaps.</p><p data-help-text="<strong>Show album list:</strong> lists every album next to the grid."><strong>Show album list:</strong> lists every album next to the grid.</p><p data-help-text="<strong>Show numbers:</strong> numbers each square."><strong>Show numbers:</strong> numbers each square.</p><p data-help-text="<strong>Replace album on drop:</strong> dropping a cover on another one replaces it instead of swapping them."><strong>Replace album on drop:</strong> dropping a cover on another one replaces it instead of swapping them.</p><p data-help-text="<strong>Show list descriptors:</strong> shows or hides the labels in About You."><strong>Show list descriptors:</strong> shows or hides the labels in About You.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="multicharts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414A1 1 0 0121 8.414V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2"/></svg>
+                                More Than One Chart
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Click the chart name at the top of the page to see all your charts. + New starts another one.">Click the chart name at the top of the page to see all your charts. + New starts another one.</p><p data-help-text="Use the pencil to rename a chart, the bin to delete it and the pin to keep it at the top.">Use the pencil to rename a chart, the bin to delete it and the pin to keep it at the top.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="export" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                                Saving and Sharing
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Image downloads your chart as a picture, exactly as you see it.">Image downloads your chart as a picture, exactly as you see it.</p><p data-help-text="Export saves your chart as a file. Import loads one back as a new chart, so nothing is replaced. Handy for moving to another device.">Export saves your chart as a file. Import loads one back as a new chart, so nothing is replaced. Handy for moving to another device.</p><p data-help-text="Clear empties the grid. You’ll be asked first, and Undo brings it back.">Clear empties the grid. You’ll be asked first, and Undo brings it back.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true" class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+                                Keyboard Shortcuts
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <div class="flex items-center justify-between"><span data-help-text="Undo">Undo</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);" data-mac="⌘Z">Ctrl+Z</kbd></div><div class="flex items-center justify-between"><span data-help-text="Redo">Redo</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);" data-mac="⇧⌘Z">Ctrl+Y</kbd></div><div class="flex items-center justify-between"><span data-help-text="Save a backup file (Export)">Save a backup file (Export)</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);" data-mac="⌘S">Ctrl+S</kbd></div><div class="flex items-center justify-between"><span data-help-text="Save as image">Save as image</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">I</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close help">Close help</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">Esc</kbd></div><p data-help-text="Ctrl+Shift+Z redoes too. Shortcuts don’t work while you’re typing in a box." data-mac="Shortcuts don’t work while you’re typing in a box.">Ctrl+Shift+Z redoes too. Shortcuts don’t work while you’re typing in a box.</p>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -4259,87 +4309,95 @@
 
 
 <style>
-.help-section { transition: max-height 0.3s ease, opacity 0.3s ease; overflow: hidden; }
 .help-section-header { cursor: pointer; user-select: none; }
-.help-section-title { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.875rem; }
 .help-section-header:hover { opacity: 0.85; }
-.help-search-highlight { background: rgba(255,255,255,0.18); border-radius: 2px; }
-.help-section.hidden-section { display: none; }
+.help-section-header:focus-visible { outline: 2px solid rgba(255,255,255,0.6); outline-offset: -2px; }
+.help-search-highlight { background: rgba(255,255,255,0.18); color: inherit; border-radius: 2px; }
+[data-help-section].hidden-section { display: none; }
 </style>
 <script>
-(function(){
+// Help menu: sections fold open and shut, the search box filters them and shortcuts show this computer's keys.
+// It's set up once. Each time the menu opens the open sections are measured again, since a hidden menu has no size.
+(function () {
+  var MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  // A section is open unless it was folded shut, and always open while it matches a search
+  function show(sec) {
+    var body = sec.querySelector('.help-section-body');
+    if (!body) return;
+    var chevron = sec.querySelector('.help-chevron');
+    var header = sec.querySelector('.help-section-header');
+    var open = sec.getAttribute('data-closed') !== '1' || sec.hasAttribute('data-match');
+    // Shut, its padding goes too, so nothing of it is left showing
+    body.style.paddingTop = body.style.paddingBottom = open ? '' : '0px';
+    body.style.maxHeight = open ? body.scrollHeight + 'px' : '0px';
+    body.style.opacity = open ? '1' : '0';
+    if (chevron) chevron.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
+    if (header) header.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
   function initHelp(modalId, searchId) {
     var modal = document.getElementById(modalId);
     if (!modal) return;
-    var searchInput = document.getElementById(searchId);
-    var sections = modal.querySelectorAll('[data-help-section]');
-
-    // Collapse/expand toggle
-    sections.forEach(function(sec) {
-      var header = sec.querySelector('.help-section-header');
-      var body   = sec.querySelector('.help-section-body');
-      var chevron = sec.querySelector('.help-chevron');
-      if (!header || !body) return;
-      var open = true;
-      header.addEventListener('click', function() {
-        open = !open;
-        body.style.maxHeight = open ? body.scrollHeight + 'px' : '0px';
-        body.style.opacity   = open ? '1' : '0';
-        if (chevron) chevron.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
+    var sections = Array.prototype.slice.call(modal.querySelectorAll('[data-help-section]'));
+    if (!modal.hasAttribute('data-help-ready')) {
+      modal.setAttribute('data-help-ready', '');
+      // On a Mac, ⌘ instead of Ctrl
+      if (MAC) modal.querySelectorAll('[data-mac]').forEach(function (el) {
+        var v = el.getAttribute('data-mac');
+        if (el.hasAttribute('data-help-text')) el.setAttribute('data-help-text', v);
+        el.innerHTML = v;
       });
-      // set initial open state
-      body.style.maxHeight = body.scrollHeight + 'px';
-      body.style.opacity = '1';
-      body.style.overflow = 'hidden';
-      body.style.transition = 'max-height 0.3s ease, opacity 0.25s ease';
-    });
-
-    if (!searchInput) return;
-
-    searchInput.addEventListener('input', function() {
-      var q = this.value.trim().toLowerCase();
-      sections.forEach(function(sec) {
-        if (!q) {
-          sec.classList.remove('hidden-section');
-          // restore highlight
-          sec.querySelectorAll('[data-help-text]').forEach(function(el) {
-            el.innerHTML = el.getAttribute('data-help-text');
-          });
-          return;
-        }
-        var title = (sec.querySelector('.help-section-title') || {}).textContent || '';
-        var texts = Array.from(sec.querySelectorAll('[data-help-text]'));
-        var allText = title + ' ' + texts.map(function(e){ return e.getAttribute('data-help-text'); }).join(' ');
-        var match = allText.toLowerCase().indexOf(q) !== -1;
-        sec.classList.toggle('hidden-section', !match);
-        if (match) {
-          texts.forEach(function(el) {
+      sections.forEach(function (sec) {
+        var header = sec.querySelector('.help-section-header');
+        var body = sec.querySelector('.help-section-body');
+        if (!header || !body) return;
+        body.style.overflow = 'hidden';
+        body.style.transition = 'max-height 0.3s ease, opacity 0.25s ease, padding 0.3s ease';
+        header.setAttribute('role', 'button');
+        header.setAttribute('tabindex', '0');
+        var toggle = function () {
+          var open = sec.getAttribute('data-closed') !== '1' || sec.hasAttribute('data-match');
+          sec.removeAttribute('data-match');
+          if (open) sec.setAttribute('data-closed', '1'); else sec.removeAttribute('data-closed');
+          show(sec);
+        };
+        header.addEventListener('click', toggle);
+        header.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+      });
+      var searchInput = document.getElementById(searchId);
+      if (searchInput) searchInput.addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        var re = q ? new RegExp('(' + escapeRe(q) + ')', 'gi') : null;
+        sections.forEach(function (sec) {
+          var texts = Array.prototype.slice.call(sec.querySelectorAll('[data-help-text]'));
+          var title = (sec.querySelector('.help-section-title') || {}).textContent || '';
+          var words = title + ' ' + texts.map(function (el) { return el.getAttribute('data-help-text').replace(/<[^>]+>/g, ''); }).join(' ');
+          var match = !q || words.toLowerCase().indexOf(q) !== -1;
+          sec.classList.toggle('hidden-section', !match);
+          if (q && match) sec.setAttribute('data-match', ''); else sec.removeAttribute('data-match');
+          texts.forEach(function (el) {
             var raw = el.getAttribute('data-help-text');
-            var re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + ')', 'gi');
-            el.innerHTML = raw.replace(re, '<mark class="help-search-highlight">$1</mark>');
+            // Highlight in the words only, never inside a tag like <strong>
+            el.innerHTML = re ? raw.split(/(<[^>]+>)/).map(function (part, i) { return i % 2 ? part : part.replace(re, '<mark class="help-search-highlight">$1</mark>'); }).join('') : raw;
           });
-        }
+          show(sec);
+        });
       });
-    });
+    }
+    sections.forEach(show);
   }
-
-  document.addEventListener('DOMContentLoaded', function() {
-    initHelp('helpModal', 'helpSearch');
-  });
   // Esc closes help
-  document.addEventListener('keydown', function(e) {
+  document.addEventListener('keydown', function (e) {
     var modal = document.getElementById('helpModal');
     if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
       modal.classList.add('hidden');
       document.body.style.overflow = 'auto';
     }
   });
-  // Also init when modal is opened (in case DOMContentLoaded already fired)
-  var _orig = window.openHelp;
-  window.openHelpInit = function(modalId, searchId){
+  window.openHelpInit = function (modalId, searchId) {
     initHelp(modalId, searchId);
     // Opening this tool's help here counts too: the homepage stops showing its 'new' dot
-    try { const seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['topsters'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
+    try { var seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['topsters'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
   };
 })();
 </script>

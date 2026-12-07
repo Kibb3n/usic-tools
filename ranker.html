@@ -1081,17 +1081,10 @@ transition: 'background 2s ease-in-out'
 }
 
 // ── Shared page header ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
-// The logo, then on the right Back (when there's a step to go back to), the tool's own buttons and Help. The buttons stay together: beside the logo when they fit, on their own row below it when they don't.
+// The logo, then on the right Back (when there's a step to go back to) and the tool's own buttons. The buttons stay together: beside the logo when they fit, on their own row below it when they don't. Help isn't here: it's the round ⓘ button in the bottom right corner.
 // Toolbar buttons all use TOOLBAR_BTN (icon and label; the label hides on phones) or TOOLBAR_ICON_BTN (icon only).
 const TOOLBAR_BTN = 'h-10 px-3 lg:px-4 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
 const TOOLBAR_ICON_BTN = 'h-10 w-10 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
-const openHelp = () => {
-const modal = document.getElementById('helpModal');
-if (!modal) return;
-modal.classList.remove('hidden');
-document.body.style.overflow = 'hidden';
-if (window.openHelpInit) window.openHelpInit('helpModal', 'helpSearch');
-};
 function ToolHeader({ onBack, children }) {
 // Stays at the top while scrolling when it's one row. When the buttons wrap onto more rows (phones, with a
 // lot of buttons) it scrolls away instead, so it doesn't take up a big part of a small screen.
@@ -1118,15 +1111,36 @@ return (
             </button>
         )}
         {children}
-        <button onClick={openHelp} className={TOOLBAR_ICON_BTN} aria-label="Help" title="Help">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-        </button>
     </div>
 </div>
     </header>
 );
 }
 // ── end shared page header ───────────────────────────────────────────────────
+// ── Shared keyboard shortcuts ── the same in ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+// The usual keys for the usual jobs, so nothing here fights the browser: Ctrl, or ⌘ on a Mac (Ctrl works there too).
+// Undo is Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z (⇧⌘Z on a Mac, where ⌘Y is the browser's history) and Ctrl+S saves
+// a file. Anything else is a single letter with no Ctrl or ⌘, which browsers leave alone. Nothing fires while
+// typing in a text box (so Ctrl+Z there undoes the typing) or while a dialog or the help is open.
+const IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+const KEY_LABELS = IS_MAC ? { undo: '⌘Z', redo: '⇧⌘Z', save: '⌘S' } : { undo: 'Ctrl+Z', redo: 'Ctrl+Y', save: 'Ctrl+S' };
+// Which shortcut a key press is: 'undo', 'redo', 'save', a single lower-case letter, or null for none
+const shortcutFor = (e) => {
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return null;
+    if (document.querySelector('.fixed.inset-0.z-50:not(.hidden)')) return null;
+    if (e.altKey) return null;
+    const key = (e.key || '').toLowerCase();
+    if (e.ctrlKey !== e.metaKey && (e.ctrlKey || IS_MAC)) {
+        if (key === 'z') return e.shiftKey ? 'redo' : 'undo';
+        if (key === 'y' && !e.shiftKey && e.ctrlKey) return 'redo';
+        if (key === 's' && !e.shiftKey) return 'save';
+        return null;
+    }
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || !/^[a-z]$/.test(key)) return null;
+    return key;
+};
+// ── end shared keyboard shortcuts ─────────────────────────────────────────────
 
 // Notification Component
 function Notification({ message, type, songIdx, onClose, onMoveTop, onMoveBottom }) {
@@ -1139,7 +1153,7 @@ const Icon = type === 'trending-up' ? TrendingUp : TrendingDown;
 const bgColor = type === 'trending-up' ? 'bg-green-500/20 border-green-500/50' : 'bg-red-500/20 border-red-500/50';
 
 return (
-<div className={`notification-enter fixed bottom-6 right-6 ${bgColor} backdrop-blur-xl rounded-xl p-4 border shadow-2xl max-w-sm z-50`}>
+<div data-keep-clear className={`notification-enter fixed bottom-6 right-6 ${bgColor} backdrop-blur-xl rounded-xl p-4 border shadow-2xl max-w-sm z-50`}>
 <div className="flex items-start gap-3 mb-3">
 <Icon className="w-6 h-6 text-white flex-shrink-0 mt-0.5" />
 <div className="flex-1">
@@ -2501,17 +2515,21 @@ markAsWorst(songIdx);
 // Each new screen opens at the top, so its header and progress bar are in view
 useEffect(() => { window.scrollTo(0, 0); }, [state.stage]);
 
-// Keyboard picks: ← or 1 for the left song, → or 2 for the right, Ctrl/⌘+Z to undo (on the results too).
+// Keyboard picks: ← or 1 for the left song, → or 2 for the right, Ctrl/⌘+Z to undo (on the results too) and
+// Ctrl/⌘+S for Save Progress.
 // Holding a key down doesn't repeat it, so a held arrow makes one pick, not a whole ranking.
 useEffect(() => {
 if (state.stage !== 'sorting' && state.stage !== 'results') return;
 const onKey = (e) => {
-if (e.repeat) return;
 const t = e.target;
 if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
 const help = document.getElementById('helpModal');
 if (showProgress || modalOpen || contextMenu || showUrlImport || showTierlistExport || (help && !help.classList.contains('hidden'))) return;
-if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); handleUndo(); return; }
+const action = shortcutFor(e);
+// Ctrl/⌘+S is Save Progress while ranking (held down, it still saves once and the browser's Save dialog stays shut)
+if (action === 'save' && state.stage === 'sorting') { e.preventDefault(); if (!e.repeat) saveData(); return; }
+if (e.repeat) return;
+if (action === 'undo') { e.preventDefault(); handleUndo(); return; }
 if (e.ctrlKey || e.metaKey || e.altKey || state.stage !== 'sorting') return;
 const pair = sortPair(sorting);
 if (!pair) return;
@@ -3245,7 +3263,7 @@ className="sr-only"
 {state.stage === 'sorting' && (
 <button
 onClick={saveData}
-title="Save Progress"
+title={`Save Progress (${KEY_LABELS.save})`}
 aria-label="Save Progress"
 className={TOOLBAR_BTN}
 >
@@ -3842,7 +3860,7 @@ Add Another Artist
 </button>
 </div>
 {/* Kept in view at the bottom of the screen while the albums scroll, like Guesser's Play Game */}
-<div className="sticky bottom-4 z-20 mt-3 rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.5)]">
+<div data-keep-clear className="sticky bottom-4 z-20 mt-3 rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.5)]">
 {rankingTabs.length > 1 ? (
 <button
 onClick={() => startRankingFromArtistTabs(state.selectedAlbums)}
@@ -4062,7 +4080,7 @@ Send to Tier List
 <button
 onClick={handleUndo}
 disabled={sorting.history.length === 0}
-title={sorting.history.length === 0 ? 'No picks to take back' : 'Go back to your last pick (Ctrl+Z)'}
+title={sorting.history.length === 0 ? 'No picks to take back' : `Go back to your last pick (${KEY_LABELS.undo})`}
 className="h-11 px-4 bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:hover:bg-white/10 disabled:cursor-not-allowed text-white rounded-xl font-medium border border-white/20 flex items-center justify-center gap-2 transition-colors"
 >
 <Undo className="w-4 h-4" />
@@ -4247,7 +4265,7 @@ onMoveBottom={notification.type === 'trending-down' ? () => moveToBottom(notific
 )}
 
 {saveNotice && (
-<div role="status" className="notification-enter fixed bottom-6 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm bg-neutral-900/90 backdrop-blur-xl rounded-xl p-4 border border-white/20 shadow-2xl z-50 flex items-start gap-3">
+<div role="status" data-keep-clear className="notification-enter fixed bottom-6 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm bg-neutral-900/90 backdrop-blur-xl rounded-xl p-4 border border-white/20 shadow-2xl z-50 flex items-start gap-3">
 <AlertCircle className="w-5 h-5 text-white flex-shrink-0 mt-0.5" />
 <p className="flex-1 text-white text-sm leading-relaxed">{saveNotice}</p>
 <button onClick={() => setSaveNotice(null)} aria-label="Dismiss" className="text-white/70 hover:text-white">
@@ -4291,6 +4309,50 @@ alertOnly={modalConfig.alertOnly}
 
 ReactDOM.render(<RankerMode />, document.getElementById('root'));
 </script>
+<!-- Help Button -->
+<button id="helpBtn" aria-label="Help" title="Help"
+    onclick="document.getElementById('helpModal').classList.remove('hidden'); document.body.style.overflow='hidden'; window.openHelpInit('helpModal','helpSearch');"
+    class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
+    style="background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(20px); box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+    </svg>
+</button>
+<script>
+// The help button stays in the bottom right corner, but steps up out of the way of anything else down there
+// (a Play Game or Start Ranking bar, a message), marked data-keep-clear, and comes back down when it's gone.
+(function () {
+    var btn = document.getElementById('helpBtn');
+    var lift = 0, queued = false;
+    function place() {
+        queued = false;
+        // Where the button sits when it isn't lifted, worked out from its CSS so a lift that's still moving
+        // doesn't throw the sums off
+        var cs = getComputedStyle(btn);
+        var right = document.documentElement.clientWidth - parseFloat(cs.right);
+        var bottom = document.documentElement.clientHeight - parseFloat(cs.bottom);
+        var left = right - btn.offsetWidth, top = bottom - btn.offsetHeight;
+        var need = 0;
+        document.querySelectorAll('[data-keep-clear]').forEach(function (el) {
+            var r = el.getBoundingClientRect();
+            if (r.width && r.height && r.left < right && r.right > left && r.top < bottom && r.bottom > top) need = Math.max(need, Math.ceil(bottom - r.top + 8));
+        });
+        if (need !== lift) { lift = need; btn.style.translate = lift ? '0 ' + (-lift) + 'px' : ''; }
+    }
+    function soon() { if (!queued) { queued = true; requestAnimationFrame(place); } }
+    btn.style.transition = 'translate 0.2s ease, transform 0.2s ease, filter 0.2s ease';
+    window.addEventListener('scroll', soon, { passive: true });
+    window.addEventListener('resize', soon);
+    // Look again whenever the page changes: messages slide in (so once more after they've arrived), and covers
+    // loading or a page growing can move a bar without anything being added
+    new MutationObserver(function () { soon(); setTimeout(soon, 400); }).observe(document.body, { childList: true, subtree: true, attributes: true });
+    if (window.ResizeObserver) new ResizeObserver(soon).observe(document.body);
+    document.addEventListener('load', soon, true);
+    soon();
+})();
+</script>
+
 <!-- Help Modal -->
 <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
 style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);"
@@ -4300,7 +4362,7 @@ onclick="if(event.target===this){this.classList.add('hidden');document.body.styl
 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
 <div class="flex items-center justify-between mb-4">
 <h3 class="text-2xl font-bold text-white">Help</h3>
-<button
+<button aria-label="Close help"
 onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
 class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
 style="background: rgba(255,255,255,0.1);">
@@ -4316,79 +4378,90 @@ style="background: rgba(255,255,255,0.1);">
 </div>
 <div class="space-y-3 overflow-y-auto pr-1" style="max-height: 62vh;">
 
-
-<div data-help-section="overview" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-<div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-<h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-<svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-What is this?
-</h4>
-<svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-</div>
-<div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="Ranking a whole discography in your head is hard. Ranker shows you two songs at a time and you pick the one you like more. Keep going and you end up with a full ranked list.">Ranking a whole discography in your head is hard. Ranker shows you two songs at a time and you pick the one you like more. Keep going and you end up with a full ranked list.</p><p data-help-text="It works for a single album or an artist's entire catalogue.">It works for a single album or an artist's entire catalogue.</p>
-</div>
-</div>
-<div data-help-section="algorithm" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-<div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-<h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-<svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-How it works
-</h4>
-<svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-</div>
-<div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="Songs join your ranking one at a time. Each new song is compared with the song in the middle of where it could go, which halves the options with every pick, so a song finds its place in a handful of picks. 100 songs take about 550 picks, not the 4,950 of every possible pair. Answers you've already given are never asked again.">Songs join your ranking one at a time. Each new song is compared with the song in the middle of where it could go, which halves the options with every pick, so a song finds its place in a handful of picks. 100 songs take about 550 picks, not the 4,950 of every possible pair. Answers you've already given are never asked again.</p><p data-help-text="Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.">Try to stay consistent. If you contradict yourself a lot, the final order gets a bit random.</p>
-</div>
-</div>
-<div data-help-section="modes" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-<div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-<h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-<svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-Choosing what to rank
-</h4>
-<svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-</div>
-<div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking. Only full albums are listed at first, with deluxe and other editions merged into one; turn on Show singles, EPs and other editions to see everything. Different versions of a song (remasters, live takes) count as one song."><strong>Rank Artist:</strong> search for an artist, tick the albums you want and hit Start Ranking. Only full albums are listed at first, with deluxe and other editions merged into one; turn on Show singles, EPs and other editions to see everything. Different versions of a song (remasters, live takes) count as one song.</p><p data-help-text="<strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist."><strong>More artists:</strong> click Add Another Artist on the album screen. Each artist gets their own tab and keeps their own album picks, and everything gets ranked together. The ✕ on a tab removes that artist.</p><p data-help-text="<strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together."><strong>Rank Album:</strong> search for an album (adding the artist or year helps narrow it down). Add Another Album lets you rank several albums together.</p><p data-help-text="<strong>Import from Bandcamp:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music. Links from other services can't be imported."><strong>Import from Bandcamp:</strong> paste a Bandcamp album or artist link to rank music that isn't on Apple Music. Links from other services can't be imported.</p>
-</div>
-</div>
-<div data-help-section="controls" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-<div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-<h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-<svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
-While ranking
-</h4>
-<svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-</div>
-<div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo. Holding a key down only counts once, and a quick double press counts as one pick, so a slip doesn't race ahead."><strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo. Holding a key down only counts once, and a quick double press counts as one pick, so a slip doesn't race ahead.</p><p data-help-text="<strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one."><strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one.</p><p data-help-text="<strong>Undo:</strong> takes back your last pick. You can undo more than once, and it still works after you reload the page."><strong>Undo:</strong> takes back your last pick. You can undo more than once, and it still works after you reload the page.</p><p data-help-text="<strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie."><strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie.</p><p data-help-text="<strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking."><strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking.</p><p data-help-text="<strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you."><strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you.</p><p data-help-text="<strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it."><strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it.</p>
-</div>
-</div>
-<div data-help-section="results" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-<div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-<h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-<svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-Results
-</h4>
-<svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-</div>
-<div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks (when you've ranked more than one album). Undo Last Pick takes you back into the picks if the last one was a slip.">When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks (when you've ranked more than one album). Undo Last Pick takes you back into the picks if the last one was a slip.</p>
-</div>
-</div>
-<div data-help-section="saving" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-<div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-<h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-<svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-Saving and exporting
-</h4>
-<svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-</div>
-<div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything. Each ranking gets its own save, so starting a new one never overwrites a finished one. The 20 most recent are kept under Continue a recent ranking on the first screen."><strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything. Each ranking gets its own save, so starting a new one never overwrites a finished one. The 20 most recent are kept under Continue a recent ranking on the first screen.</p><p data-help-text="<strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device."><strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device.</p><p data-help-text="<strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere."><strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere.</p><p data-help-text="<strong>Send to Tier List:</strong> turns your ranking into a tier list and opens it in a new tab. You choose how many songs go in each tier, from S to F (or split them evenly). Your other tier lists aren't touched."><strong>Send to Tier List:</strong> turns your ranking into a tier list and opens it in a new tab. You choose how many songs go in each tier, from S to F (or split them evenly). Your other tier lists aren't touched.</p>
-</div>
-</div>
+    <div data-help-section="overview" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                How It Works
+            </h4>
+            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
+        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+            <p data-help-text="Ranker puts songs in order from your favourite to your least favourite, without you having to sort a long list in your head.">Ranker puts songs in order from your favourite to your least favourite, without you having to sort a long list in your head.</p><p data-help-text="<strong>1.</strong> Choose an artist or an album."><strong>1.</strong> Choose an artist or an album.</p><p data-help-text="<strong>2.</strong> You’re shown two songs. Click the one you like more."><strong>2.</strong> You’re shown two songs. Click the one you like more.</p><p data-help-text="<strong>3.</strong> Keep picking. When it’s done, you get your full ranking from #1 down."><strong>3.</strong> Keep picking. When it’s done, you get your full ranking from #1 down.</p><p data-help-text="Ranker remembers every answer and works out the rest, so you never have to compare every song with every other one. An album of 10 songs takes about 22 picks.">Ranker remembers every answer and works out the rest, so you never have to compare every song with every other one. An album of 10 songs takes about 22 picks.</p><p data-help-text="Try to answer the way you really feel each time. If you change your mind a lot, the order comes out a bit random.">Try to answer the way you really feel each time. If you change your mind a lot, the order comes out a bit random.</p>
+        </div>
+    </div>
+    <div data-help-section="modes" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                Choosing What to Rank
+            </h4>
+            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
+        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+            <p data-help-text="<strong>Rank Artist:</strong> search for an artist, tick the albums you want and press Start Ranking. Only main albums show at first; turn on Show singles, EPs and other editions for the rest."><strong>Rank Artist:</strong> search for an artist, tick the albums you want and press Start Ranking. Only main albums show at first; turn on Show singles, EPs and other editions for the rest.</p><p data-help-text="<strong>Rank Album:</strong> search for one album. Adding the artist or year helps you find it."><strong>Rank Album:</strong> search for one album. Adding the artist or year helps you find it.</p><p data-help-text="<strong>Add Another Artist</strong> or <strong>Add Another Album</strong> lets you rank more than one together."><strong>Add Another Artist</strong> or <strong>Add Another Album</strong> lets you rank more than one together.</p><p data-help-text="<strong>Import from Bandcamp:</strong> paste a Bandcamp link to rank music that isn’t on Apple Music."><strong>Import from Bandcamp:</strong> paste a Bandcamp link to rank music that isn’t on Apple Music.</p><p data-help-text="If you’ve imported your RateYourMusic ratings (with the beta button on the homepage), the albums you rated are ticked for you.">If you’ve imported your RateYourMusic ratings (with the beta button on the homepage), the albums you rated are ticked for you.</p>
+        </div>
+    </div>
+    <div data-help-section="controls" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                Picking Songs
+            </h4>
+            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
+        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+            <p data-help-text="Click the song you like more, or press ← (or 1) for the left one and → (or 2) for the right one.">Click the song you like more, or press ← (or 1) for the left one and → (or 2) for the right one.</p><p data-help-text="Can’t decide? Press Skip.">Can’t decide? Press Skip.</p><p data-help-text="Press play to hear a 30-second preview.">Press play to hear a 30-second preview.</p><p data-help-text="Undo takes back your last pick. You can undo as many times as you like.">Undo takes back your last pick. You can undo as many times as you like.</p><p data-help-text="The bar at the top shows how far you’ve got and about how many picks are left.">The bar at the top shows how far you’ve got and about how many picks are left.</p>
+        </div>
+    </div>
+    <div data-help-section="extras" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                <svg aria-hidden="true" class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>
+                Quick Moves
+            </h4>
+            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
+        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+            <p data-help-text="Right-click a song to send it straight to #1 (Mark as Best), to the bottom (Mark as Worst) or out of the ranking (Exclude Song).">Right-click a song to send it straight to #1 (Mark as Best), to the bottom (Mark as Worst) or out of the ranking (Exclude Song).</p><p data-help-text="If a song keeps winning or keeps losing, Ranker offers to move it to the top or bottom for you.">If a song keeps winning or keeps losing, Ranker offers to move it to the top or bottom for you.</p><p data-help-text="View Current Rankings shows the order so far.">View Current Rankings shows the order so far.</p>
+        </div>
+    </div>
+    <div data-help-section="saving" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                Saving
+            </h4>
+            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
+        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+            <p data-help-text="Your progress is saved after every pick, so you can close the page and come back. Find it under Continue a recent ranking on the first screen.">Your progress is saved after every pick, so you can close the page and come back. Find it under Continue a recent ranking on the first screen.</p><p data-help-text="Every ranking is saved on its own, and the 20 most recent are kept.">Every ranking is saved on its own, and the 20 most recent are kept.</p><p data-help-text="To keep a copy somewhere else, use Save Progress while ranking. Load Save opens it again, even on another device.">To keep a copy somewhere else, use Save Progress while ranking. Load Save opens it again, even on another device.</p>
+        </div>
+    </div>
+    <div data-help-section="results" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+                Your Results
+            </h4>
+            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
+        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+            <p data-help-text="You get your full list from #1 down. If you ranked more than one album, you can switch between Grid and List.">You get your full list from #1 down. If you ranked more than one album, you can switch between Grid and List.</p><p data-help-text="Got the last pick wrong? Undo Last Pick takes you back.">Got the last pick wrong? Undo Last Pick takes you back.</p><p data-help-text="Download your ranking as a PDF, a text file or a picture, or press Copy to paste it anywhere.">Download your ranking as a PDF, a text file or a picture, or press Copy to paste it anywhere.</p><p data-help-text="Send to Tier List turns it into a tier list. You choose how many songs go in each tier.">Send to Tier List turns it into a tier list. You choose how many songs go in each tier.</p>
+        </div>
+    </div>
+    <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                <svg aria-hidden="true" class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+                Keyboard Shortcuts
+            </h4>
+            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+        </div>
+        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+            <div class="flex items-center justify-between"><span data-help-text="Pick the left song">Pick the left song</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">← or 1</kbd></div><div class="flex items-center justify-between"><span data-help-text="Pick the right song">Pick the right song</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">→ or 2</kbd></div><div class="flex items-center justify-between"><span data-help-text="Undo the last pick">Undo the last pick</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);" data-mac="⌘Z">Ctrl+Z</kbd></div><div class="flex items-center justify-between"><span data-help-text="Save Progress to a file">Save Progress to a file</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);" data-mac="⌘S">Ctrl+S</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close help">Close help</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">Esc</kbd></div><p data-help-text="Shortcuts don’t work while you’re typing in a box.">Shortcuts don’t work while you’re typing in a box.</p>
+        </div>
+    </div>
 </div>
 </div>
 </div>
@@ -4396,87 +4469,95 @@ Saving and exporting
 
 
 <style>
-.help-section { transition: max-height 0.3s ease, opacity 0.3s ease; overflow: hidden; }
 .help-section-header { cursor: pointer; user-select: none; }
-.help-section-title { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.875rem; }
 .help-section-header:hover { opacity: 0.85; }
-.help-search-highlight { background: rgba(255,255,255,0.18); border-radius: 2px; }
-.help-section.hidden-section { display: none; }
+.help-section-header:focus-visible { outline: 2px solid rgba(255,255,255,0.6); outline-offset: -2px; }
+.help-search-highlight { background: rgba(255,255,255,0.18); color: inherit; border-radius: 2px; }
+[data-help-section].hidden-section { display: none; }
 </style>
 <script>
-(function(){
-function initHelp(modalId, searchId) {
-var modal = document.getElementById(modalId);
-if (!modal) return;
-var searchInput = document.getElementById(searchId);
-var sections = modal.querySelectorAll('[data-help-section]');
-
-// Collapse/expand toggle
-sections.forEach(function(sec) {
-var header = sec.querySelector('.help-section-header');
-var body   = sec.querySelector('.help-section-body');
-var chevron = sec.querySelector('.help-chevron');
-if (!header || !body) return;
-var open = true;
-header.addEventListener('click', function() {
-open = !open;
-body.style.maxHeight = open ? body.scrollHeight + 'px' : '0px';
-body.style.opacity   = open ? '1' : '0';
-if (chevron) chevron.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
-});
-// set initial open state
-body.style.maxHeight = body.scrollHeight + 'px';
-body.style.opacity = '1';
-body.style.overflow = 'hidden';
-body.style.transition = 'max-height 0.3s ease, opacity 0.25s ease';
-});
-
-if (!searchInput) return;
-
-searchInput.addEventListener('input', function() {
-var q = this.value.trim().toLowerCase();
-sections.forEach(function(sec) {
-if (!q) {
-sec.classList.remove('hidden-section');
-// restore highlight
-sec.querySelectorAll('[data-help-text]').forEach(function(el) {
-el.innerHTML = el.getAttribute('data-help-text');
-});
-return;
-}
-var title = (sec.querySelector('.help-section-title') || {}).textContent || '';
-var texts = Array.from(sec.querySelectorAll('[data-help-text]'));
-var allText = title + ' ' + texts.map(function(e){ return e.getAttribute('data-help-text'); }).join(' ');
-var match = allText.toLowerCase().indexOf(q) !== -1;
-sec.classList.toggle('hidden-section', !match);
-if (match) {
-texts.forEach(function(el) {
-var raw = el.getAttribute('data-help-text');
-var re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + ')', 'gi');
-el.innerHTML = raw.replace(re, '<mark class="help-search-highlight">$1</mark>');
-});
-}
-});
-});
-}
-
-document.addEventListener('DOMContentLoaded', function() {
-initHelp('helpModal', 'helpSearch');
-});
+// Help menu: sections fold open and shut, the search box filters them and shortcuts show this computer's keys.
+// It's set up once. Each time the menu opens the open sections are measured again, since a hidden menu has no size.
+(function () {
+  var MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  // A section is open unless it was folded shut, and always open while it matches a search
+  function show(sec) {
+    var body = sec.querySelector('.help-section-body');
+    if (!body) return;
+    var chevron = sec.querySelector('.help-chevron');
+    var header = sec.querySelector('.help-section-header');
+    var open = sec.getAttribute('data-closed') !== '1' || sec.hasAttribute('data-match');
+    // Shut, its padding goes too, so nothing of it is left showing
+    body.style.paddingTop = body.style.paddingBottom = open ? '' : '0px';
+    body.style.maxHeight = open ? body.scrollHeight + 'px' : '0px';
+    body.style.opacity = open ? '1' : '0';
+    if (chevron) chevron.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
+    if (header) header.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function initHelp(modalId, searchId) {
+    var modal = document.getElementById(modalId);
+    if (!modal) return;
+    var sections = Array.prototype.slice.call(modal.querySelectorAll('[data-help-section]'));
+    if (!modal.hasAttribute('data-help-ready')) {
+      modal.setAttribute('data-help-ready', '');
+      // On a Mac, ⌘ instead of Ctrl
+      if (MAC) modal.querySelectorAll('[data-mac]').forEach(function (el) {
+        var v = el.getAttribute('data-mac');
+        if (el.hasAttribute('data-help-text')) el.setAttribute('data-help-text', v);
+        el.innerHTML = v;
+      });
+      sections.forEach(function (sec) {
+        var header = sec.querySelector('.help-section-header');
+        var body = sec.querySelector('.help-section-body');
+        if (!header || !body) return;
+        body.style.overflow = 'hidden';
+        body.style.transition = 'max-height 0.3s ease, opacity 0.25s ease, padding 0.3s ease';
+        header.setAttribute('role', 'button');
+        header.setAttribute('tabindex', '0');
+        var toggle = function () {
+          var open = sec.getAttribute('data-closed') !== '1' || sec.hasAttribute('data-match');
+          sec.removeAttribute('data-match');
+          if (open) sec.setAttribute('data-closed', '1'); else sec.removeAttribute('data-closed');
+          show(sec);
+        };
+        header.addEventListener('click', toggle);
+        header.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+      });
+      var searchInput = document.getElementById(searchId);
+      if (searchInput) searchInput.addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        var re = q ? new RegExp('(' + escapeRe(q) + ')', 'gi') : null;
+        sections.forEach(function (sec) {
+          var texts = Array.prototype.slice.call(sec.querySelectorAll('[data-help-text]'));
+          var title = (sec.querySelector('.help-section-title') || {}).textContent || '';
+          var words = title + ' ' + texts.map(function (el) { return el.getAttribute('data-help-text').replace(/<[^>]+>/g, ''); }).join(' ');
+          var match = !q || words.toLowerCase().indexOf(q) !== -1;
+          sec.classList.toggle('hidden-section', !match);
+          if (q && match) sec.setAttribute('data-match', ''); else sec.removeAttribute('data-match');
+          texts.forEach(function (el) {
+            var raw = el.getAttribute('data-help-text');
+            // Highlight in the words only, never inside a tag like <strong>
+            el.innerHTML = re ? raw.split(/(<[^>]+>)/).map(function (part, i) { return i % 2 ? part : part.replace(re, '<mark class="help-search-highlight">$1</mark>'); }).join('') : raw;
+          });
+          show(sec);
+        });
+      });
+    }
+    sections.forEach(show);
+  }
   // Esc closes help
-  document.addEventListener('keydown', function(e) {
+  document.addEventListener('keydown', function (e) {
     var modal = document.getElementById('helpModal');
     if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
       modal.classList.add('hidden');
       document.body.style.overflow = 'auto';
     }
   });
-// Also init when modal is opened (in case DOMContentLoaded already fired)
-var _orig = window.openHelp;
-window.openHelpInit = function(modalId, searchId){
+  window.openHelpInit = function (modalId, searchId) {
     initHelp(modalId, searchId);
     // Opening this tool's help here counts too: the homepage stops showing its 'new' dot
-    try { const seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['ranker'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
+    try { var seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['ranker'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
   };
 })();
 </script>

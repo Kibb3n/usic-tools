@@ -703,17 +703,10 @@
         };
 
         // ── Shared page header ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
-        // The logo, then on the right Back (when there's a step to go back to), the tool's own buttons and Help. The buttons stay together: beside the logo when they fit, on their own row below it when they don't.
+        // The logo, then on the right Back (when there's a step to go back to) and the tool's own buttons. The buttons stay together: beside the logo when they fit, on their own row below it when they don't. Help isn't here: it's the round ⓘ button in the bottom right corner.
         // Toolbar buttons all use TOOLBAR_BTN (icon and label; the label hides on phones) or TOOLBAR_ICON_BTN (icon only).
         const TOOLBAR_BTN = 'h-10 px-3 lg:px-4 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
         const TOOLBAR_ICON_BTN = 'h-10 w-10 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
-        const openHelp = () => {
-            const modal = document.getElementById('helpModal');
-            if (!modal) return;
-            modal.classList.remove('hidden');
-            document.body.style.overflow = 'hidden';
-            if (window.openHelpInit) window.openHelpInit('helpModal', 'helpSearch');
-        };
         function ToolHeader({ onBack, children }) {
             // Stays at the top while scrolling when it's one row. When the buttons wrap onto more rows (phones, with a
             // lot of buttons) it scrolls away instead, so it doesn't take up a big part of a small screen.
@@ -740,9 +733,6 @@
                                 </button>
                             )}
                             {children}
-                            <button onClick={openHelp} className={TOOLBAR_ICON_BTN} aria-label="Help" title="Help">
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                            </button>
                         </div>
                     </div>
                 </header>
@@ -2322,6 +2312,7 @@
                                             const loadingSongs = searchState.loadingSongs && searchState.loadingWhat === 'songs';
                                             return (
                                                 <button
+                                                    data-keep-clear
                                                     onClick={startGame}
                                                     disabled={count === 0 || searchState.loadingSongs}
                                                     className="w-full sm:w-auto sm:min-w-[22rem] px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white rounded-xl font-bold text-lg flex items-center justify-center gap-3 whitespace-nowrap shadow-[0_8px_32px_rgba(0,0,0,0.5)]"
@@ -2643,6 +2634,50 @@
         ReactDOM.render(<GuesserMode />, document.getElementById('root'));
     </script>
 
+    <!-- Help Button -->
+    <button id="helpBtn" aria-label="Help" title="Help"
+        onclick="document.getElementById('helpModal').classList.remove('hidden'); document.body.style.overflow='hidden'; window.openHelpInit('helpModal','helpSearch');"
+        class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
+        style="background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(20px); box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+    </button>
+    <script>
+    // The help button stays in the bottom right corner, but steps up out of the way of anything else down there
+    // (a Play Game or Start Ranking bar, a message), marked data-keep-clear, and comes back down when it's gone.
+    (function () {
+        var btn = document.getElementById('helpBtn');
+        var lift = 0, queued = false;
+        function place() {
+            queued = false;
+            // Where the button sits when it isn't lifted, worked out from its CSS so a lift that's still moving
+            // doesn't throw the sums off
+            var cs = getComputedStyle(btn);
+            var right = document.documentElement.clientWidth - parseFloat(cs.right);
+            var bottom = document.documentElement.clientHeight - parseFloat(cs.bottom);
+            var left = right - btn.offsetWidth, top = bottom - btn.offsetHeight;
+            var need = 0;
+            document.querySelectorAll('[data-keep-clear]').forEach(function (el) {
+                var r = el.getBoundingClientRect();
+                if (r.width && r.height && r.left < right && r.right > left && r.top < bottom && r.bottom > top) need = Math.max(need, Math.ceil(bottom - r.top + 8));
+            });
+            if (need !== lift) { lift = need; btn.style.translate = lift ? '0 ' + (-lift) + 'px' : ''; }
+        }
+        function soon() { if (!queued) { queued = true; requestAnimationFrame(place); } }
+        btn.style.transition = 'translate 0.2s ease, transform 0.2s ease, filter 0.2s ease';
+        window.addEventListener('scroll', soon, { passive: true });
+        window.addEventListener('resize', soon);
+        // Look again whenever the page changes: messages slide in (so once more after they've arrived), and covers
+        // loading or a page growing can move a bar without anything being added
+        new MutationObserver(function () { soon(); setTimeout(soon, 400); }).observe(document.body, { childList: true, subtree: true, attributes: true });
+        if (window.ResizeObserver) new ResizeObserver(soon).observe(document.body);
+        document.addEventListener('load', soon, true);
+        soon();
+    })();
+    </script>
+
     <!-- Help Modal -->
     <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
         style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);"
@@ -2652,7 +2687,7 @@
                 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
                 <div class="flex items-center justify-between mb-4">
                     <h3 class="text-2xl font-bold text-white">Help</h3>
-                    <button
+                    <button aria-label="Close help"
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
                         class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
                         style="background: rgba(255,255,255,0.1);">
@@ -2668,103 +2703,138 @@
                 </div>
                 <div class="space-y-3 overflow-y-auto pr-1" style="max-height: 62vh;">
 
-
-                        <div data-help-section="overview" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    What is this?
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="It's Wordle for music. Pick an artist (or a few) and the albums you want, and a random song gets chosen. You get 6 guesses, and after each one the clues show how close you were.">It's Wordle for music. Pick an artist (or a few) and the albums you want, and a random song gets chosen. You get 6 guesses, and after each one the clues show how close you were.</p><p data-help-text="The bigger the song pool, the harder it gets. Artists with huge discographies are the most fun.">The bigger the song pool, the harder it gets. Artists with huge discographies are the most fun.</p>
-                            </div>
+                    <div data-help-section="overview" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                How It Works
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="setup" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/></svg>
-                                    Setting up a game
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Find an artist:</strong> search for them and pick the right one from the results."><strong>Find an artist:</strong> search for them and pick the right one from the results.</p><p data-help-text="<strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool."><strong>More than one artist:</strong> search again to add another. Each artist gets a tab on the album screen, and all their songs go into one pool.</p><p data-help-text="<strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Only full albums are listed at first, newest first, with deluxe and other editions merged into one. Turn on Show singles, EPs and other editions to see everything."><strong>Pick albums:</strong> click albums to include or leave them out, or use Select All. Only full albums are listed at first, newest first, with deluxe and other editions merged into one. Turn on Show singles, EPs and other editions to see everything.</p><p data-help-text="<strong>Start:</strong> hit Play Game at the bottom of the screen."><strong>Start:</strong> hit Play Game at the bottom of the screen.</p><p data-help-text="<strong>Recent and saved games:</strong> setups you've played show up on the home screen so you can jump straight back in. Save up to 8 to keep them there, and use Edit to change the albums first."><strong>Recent and saved games:</strong> setups you've played show up on the home screen so you can jump straight back in. Save up to 8 to keep them there, and use Edit to change the albums first.</p>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Guess the song in 6 tries. It’s like Wordle, but for music.">Guess the song in 6 tries. It’s like Wordle, but for music.</p><p data-help-text="<strong>1.</strong> Pick an artist and the albums you want to play with."><strong>1.</strong> Pick an artist and the albums you want to play with.</p><p data-help-text="<strong>2.</strong> A random song from those albums is chosen in secret."><strong>2.</strong> A random song from those albums is chosen in secret.</p><p data-help-text="<strong>3.</strong> Type a song name to guess. The coloured boxes under your guess show how close you are."><strong>3.</strong> Type a song name to guess. The coloured boxes under your guess show how close you are.</p><p data-help-text="Get it within 6 guesses and you win.">Get it within 6 guesses and you win.</p>
                         </div>
-                        <div data-help-section="playing" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                    Guessing
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list finds part of a title too, and forgives a typo or two, with an exact title always first. Different versions of a song (remasters, live takes, remixes) count as one song, and medleys are left out. Songs you've already guessed won't show up again.">Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list finds part of a title too, and forgives a typo or two, with an exact title always first. Different versions of a song (remasters, live takes, remixes) count as one song, and medleys are left out. Songs you've already guessed won't show up again.</p><p data-help-text="You get 6 guesses. If you're completely stuck, Give Up shows you the answer and counts as a loss. Leaving never ends a game: Back, the µsic tools logo and reloading all keep it, and it waits under Unfinished game until you resume it. Starting a different game while one is unfinished asks first, and counts the unfinished one as a loss.">You get 6 guesses. If you're completely stuck, Give Up shows you the answer and counts as a loss. Leaving never ends a game: Back, the µsic tools logo and reloading all keep it, and it waits under Unfinished game until you resume it. Starting a different game while one is unfinished asks first, and counts the unfinished one as a loss.</p>
-                            </div>
+                    </div>
+                    <div data-help-section="setup" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/></svg>
+                                Picking Albums
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="clues" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"/></svg>
-                                    Reading the clues
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Every guess gets a row of tiles. Green is an exact match, yellow is close and red is way off. The arrows tell you whether the answer is higher or lower.">Every guess gets a row of tiles. Green is an exact match, yellow is close and red is way off. The arrows tell you whether the answer is higher or lower.</p><p data-help-text="<strong>Duration:</strong> yellow means within 30 seconds."><strong>Duration:</strong> yellow means within 30 seconds.</p><p data-help-text="<strong>Release date:</strong> yellow means within a year."><strong>Release date:</strong> yellow means within a year.</p><p data-help-text="<strong>Track number:</strong> yellow means within 2 tracks."><strong>Track number:</strong> yellow means within 2 tracks.</p><p data-help-text="<strong>Album:</strong> same album or not, nothing in between."><strong>Album:</strong> same album or not, nothing in between.</p><p data-help-text="<strong>Artist:</strong> only shows up when you're playing with more than one artist."><strong>Artist:</strong> only shows up when you're playing with more than one artist.</p>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Search for an artist and click the right one. If two artists share a name, the photo and genre help you tell them apart.">Search for an artist and click the right one. If two artists share a name, the photo and genre help you tell them apart.</p><p data-help-text="Click albums to add or remove them, or use Select All. More albums means more songs to guess from, so it gets harder.">Click albums to add or remove them, or use Select All. More albums means more songs to guess from, so it gets harder.</p><p data-help-text="Only main albums show at first. Turn on Show singles, EPs and other editions to see the rest.">Only main albums show at first. Turn on Show singles, EPs and other editions to see the rest.</p><p data-help-text="Want to mix artists? Press Add Artist. All their songs go into the same game.">Want to mix artists? Press Add Artist. All their songs go into the same game.</p><p data-help-text="When you’re happy, press Play Game.">When you’re happy, press Play Game.</p>
                         </div>
-                        <div data-help-section="hints" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
-                                    Hints
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="If you're stuck, hints unlock as you go:">If you're stuck, hints unlock as you go:</p><p data-help-text="<strong>After guess 2:</strong> the first letter of the title."><strong>After guess 2:</strong> the first letter of the title.</p><p data-help-text="<strong>After guess 3:</strong> how many characters are in the title (spaces count)."><strong>After guess 3:</strong> how many characters are in the title (spaces count).</p><p data-help-text="<strong>After guess 5:</strong> which album it's from."><strong>After guess 5:</strong> which album it's from.</p>
-                            </div>
+                    </div>
+                    <div data-help-section="playing" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                Making a Guess
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="endgame" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
-                                    After a game
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Share Result copies your game as an emoji grid, Wordle style. Play Again picks a new song from the same pool.">Share Result copies your game as an emoji grid, Wordle style. Play Again picks a new song from the same pool.</p>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Start typing and pick the song from the list. Click it, or use the arrow keys and Enter. Small typos are fine.">Start typing and pick the song from the list. Click it, or use the arrow keys and Enter. Small typos are fine.</p><p data-help-text="Remasters and live versions count as the same song, so the title is all you need.">Remasters and live versions count as the same song, so the title is all you need.</p><p data-help-text="Stuck? Give Up shows you the answer, but it counts as a loss.">Stuck? Give Up shows you the answer, but it counts as a loss.</p>
                         </div>
-                        <div data-help-section="stats" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-                                    Stats
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most. A game counts once it's over, not when it starts.">Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most. A game counts once it's over, not when it starts.</p>
-                            </div>
+                    </div>
+                    <div data-help-section="clues" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z"/></svg>
+                                The Coloured Boxes
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                         </div>
-                        <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
-                            <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
-                                <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
-                                    <svg class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
-                                    Keyboard shortcuts
-                                </h4>
-                                <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                            </div>
-                            <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <div class="flex items-center justify-between"><span data-help-text="Move through the song list">Move through the song list</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">↑ / ↓</kbd></div><div class="flex items-center justify-between"><span data-help-text="Guess the highlighted song">Guess the highlighted song</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Enter</kbd></div><div class="flex items-center justify-between"><span data-help-text="Clear the search">Clear the search</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Esc</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close help">Close help</span><kbd class="px-2 py-0.5 rounded text-xs ml-2 flex-shrink-0" style="background:rgba(255,255,255,0.1);">Esc</kbd></div>
-                            </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Green means that part is exactly right. Yellow means you’re close. Red means you’re off.">Green means that part is exactly right. Yellow means you’re close. Red means you’re off.</p><p data-help-text="An up arrow means the answer is longer, newer or later on its album. A down arrow means shorter, older or earlier.">An up arrow means the answer is longer, newer or later on its album. A down arrow means shorter, older or earlier.</p><p data-help-text="<strong>Length:</strong> yellow means within 30 seconds."><strong>Length:</strong> yellow means within 30 seconds.</p><p data-help-text="<strong>Released:</strong> yellow means within a year."><strong>Released:</strong> yellow means within a year.</p><p data-help-text="<strong>Track:</strong> where the song sits on its album. Yellow means within 2 tracks."><strong>Track:</strong> where the song sits on its album. Yellow means within 2 tracks.</p><p data-help-text="<strong>Album:</strong> the right album or not."><strong>Album:</strong> the right album or not.</p><p data-help-text="<strong>Artist:</strong> only shows up when you’re playing with more than one artist."><strong>Artist:</strong> only shows up when you’re playing with more than one artist.</p>
                         </div>
+                    </div>
+                    <div data-help-section="hints" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+                                Hints
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="After guess 2 you’re shown the first letter of the title.">After guess 2 you’re shown the first letter of the title.</p><p data-help-text="After guess 3, how long the title is (spaces count).">After guess 3, how long the title is (spaces count).</p><p data-help-text="After guess 5, which album it’s on.">After guess 5, which album it’s on.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="leaving" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true" class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
+                                Leaving a Game
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="You can leave whenever you like. Your game is saved, and you can carry on from Unfinished game on the first screen.">You can leave whenever you like. Your game is saved, and you can carry on from Unfinished game on the first screen.</p><p data-help-text="If you start a new game instead, the unfinished one counts as a loss. You’ll be asked first.">If you start a new game instead, the unfinished one counts as a loss. You’ll be asked first.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="endgame" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/></svg>
+                                After a Game
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Share Result copies your game as coloured squares, like Wordle, to paste to your friends. It doesn’t give the song away.">Share Result copies your game as coloured squares, like Wordle, to paste to your friends. It doesn’t give the song away.</p><p data-help-text="It copies a link too. Anyone who opens it gets the same song, so they can try to beat you.">It copies a link too. Anyone who opens it gets the same song, so they can try to beat you.</p><p data-help-text="Play Again picks a new song from the same albums.">Play Again picks a new song from the same albums.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="recent" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true" class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                                Recent and Saved Games
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="Your last 6 games are listed on the first screen, so you can play the same albums again in one click.">Your last 6 games are listed on the first screen, so you can play the same albums again in one click.</p><p data-help-text="Press the pin to keep one there for good (up to 8). Edit lets you change the albums first, and ✕ takes one off the list.">Press the pin to keep one there for good (up to 8). Edit lets you change the albums first, and ✕ takes one off the list.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="stats" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                                Your Stats
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="The first screen shows how many games you’ve played and won, your streaks, your favourite artist and how many guesses your wins took.">The first screen shows how many games you’ve played and won, your streaks, your favourite artist and how many guesses your wins took.</p><p data-help-text="Stats are saved in this browser only, so they won’t show up on another device.">Stats are saved in this browser only, so they won’t show up on another device.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="recommended" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true" class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"/></svg>
+                                Recommended Artists
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <p data-help-text="If you’ve imported your RateYourMusic ratings (with the beta button on the homepage), your top artists show up on the first screen, ready to play. This is still being tested.">If you’ve imported your RateYourMusic ratings (with the beta button on the homepage), your top artists show up on the first screen, ready to play. This is still being tested.</p>
+                        </div>
+                    </div>
+                    <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
+                        <div class="help-section-header flex items-center justify-between px-4 py-3" style="background:rgba(255,255,255,0.05);">
+                            <h4 class="help-section-title text-base font-semibold text-white flex items-center gap-2">
+                                <svg aria-hidden="true"  class="w-4 h-4 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+                                Keyboard Shortcuts
+                            </h4>
+                            <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                        </div>
+                        <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
+                            <div class="flex items-center justify-between"><span data-help-text="Move through the song list">Move through the song list</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">↑ / ↓</kbd></div><div class="flex items-center justify-between"><span data-help-text="Guess the highlighted song">Guess the highlighted song</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">Enter</kbd></div><div class="flex items-center justify-between"><span data-help-text="Clear what you’ve typed">Clear what you’ve typed</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">Esc</kbd></div><div class="flex items-center justify-between"><span data-help-text="Close help">Close help</span><kbd class="px-2 py-0.5 rounded text-xs ml-3 flex-shrink-0 whitespace-nowrap" style="background:rgba(255,255,255,0.1);">Esc</kbd></div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -2772,87 +2842,95 @@
 
 
 <style>
-.help-section { transition: max-height 0.3s ease, opacity 0.3s ease; overflow: hidden; }
 .help-section-header { cursor: pointer; user-select: none; }
-.help-section-title { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.875rem; }
 .help-section-header:hover { opacity: 0.85; }
-.help-search-highlight { background: rgba(255,255,255,0.18); border-radius: 2px; }
-.help-section.hidden-section { display: none; }
+.help-section-header:focus-visible { outline: 2px solid rgba(255,255,255,0.6); outline-offset: -2px; }
+.help-search-highlight { background: rgba(255,255,255,0.18); color: inherit; border-radius: 2px; }
+[data-help-section].hidden-section { display: none; }
 </style>
 <script>
-(function(){
+// Help menu: sections fold open and shut, the search box filters them and shortcuts show this computer's keys.
+// It's set up once. Each time the menu opens the open sections are measured again, since a hidden menu has no size.
+(function () {
+  var MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  // A section is open unless it was folded shut, and always open while it matches a search
+  function show(sec) {
+    var body = sec.querySelector('.help-section-body');
+    if (!body) return;
+    var chevron = sec.querySelector('.help-chevron');
+    var header = sec.querySelector('.help-section-header');
+    var open = sec.getAttribute('data-closed') !== '1' || sec.hasAttribute('data-match');
+    // Shut, its padding goes too, so nothing of it is left showing
+    body.style.paddingTop = body.style.paddingBottom = open ? '' : '0px';
+    body.style.maxHeight = open ? body.scrollHeight + 'px' : '0px';
+    body.style.opacity = open ? '1' : '0';
+    if (chevron) chevron.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
+    if (header) header.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
   function initHelp(modalId, searchId) {
     var modal = document.getElementById(modalId);
     if (!modal) return;
-    var searchInput = document.getElementById(searchId);
-    var sections = modal.querySelectorAll('[data-help-section]');
-
-    // Collapse/expand toggle
-    sections.forEach(function(sec) {
-      var header = sec.querySelector('.help-section-header');
-      var body   = sec.querySelector('.help-section-body');
-      var chevron = sec.querySelector('.help-chevron');
-      if (!header || !body) return;
-      var open = true;
-      header.addEventListener('click', function() {
-        open = !open;
-        body.style.maxHeight = open ? body.scrollHeight + 'px' : '0px';
-        body.style.opacity   = open ? '1' : '0';
-        if (chevron) chevron.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
+    var sections = Array.prototype.slice.call(modal.querySelectorAll('[data-help-section]'));
+    if (!modal.hasAttribute('data-help-ready')) {
+      modal.setAttribute('data-help-ready', '');
+      // On a Mac, ⌘ instead of Ctrl
+      if (MAC) modal.querySelectorAll('[data-mac]').forEach(function (el) {
+        var v = el.getAttribute('data-mac');
+        if (el.hasAttribute('data-help-text')) el.setAttribute('data-help-text', v);
+        el.innerHTML = v;
       });
-      // set initial open state
-      body.style.maxHeight = body.scrollHeight + 'px';
-      body.style.opacity = '1';
-      body.style.overflow = 'hidden';
-      body.style.transition = 'max-height 0.3s ease, opacity 0.25s ease';
-    });
-
-    if (!searchInput) return;
-
-    searchInput.addEventListener('input', function() {
-      var q = this.value.trim().toLowerCase();
-      sections.forEach(function(sec) {
-        if (!q) {
-          sec.classList.remove('hidden-section');
-          // restore highlight
-          sec.querySelectorAll('[data-help-text]').forEach(function(el) {
-            el.innerHTML = el.getAttribute('data-help-text');
-          });
-          return;
-        }
-        var title = (sec.querySelector('.help-section-title') || {}).textContent || '';
-        var texts = Array.from(sec.querySelectorAll('[data-help-text]'));
-        var allText = title + ' ' + texts.map(function(e){ return e.getAttribute('data-help-text'); }).join(' ');
-        var match = allText.toLowerCase().indexOf(q) !== -1;
-        sec.classList.toggle('hidden-section', !match);
-        if (match) {
-          texts.forEach(function(el) {
+      sections.forEach(function (sec) {
+        var header = sec.querySelector('.help-section-header');
+        var body = sec.querySelector('.help-section-body');
+        if (!header || !body) return;
+        body.style.overflow = 'hidden';
+        body.style.transition = 'max-height 0.3s ease, opacity 0.25s ease, padding 0.3s ease';
+        header.setAttribute('role', 'button');
+        header.setAttribute('tabindex', '0');
+        var toggle = function () {
+          var open = sec.getAttribute('data-closed') !== '1' || sec.hasAttribute('data-match');
+          sec.removeAttribute('data-match');
+          if (open) sec.setAttribute('data-closed', '1'); else sec.removeAttribute('data-closed');
+          show(sec);
+        };
+        header.addEventListener('click', toggle);
+        header.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+      });
+      var searchInput = document.getElementById(searchId);
+      if (searchInput) searchInput.addEventListener('input', function () {
+        var q = this.value.trim().toLowerCase();
+        var re = q ? new RegExp('(' + escapeRe(q) + ')', 'gi') : null;
+        sections.forEach(function (sec) {
+          var texts = Array.prototype.slice.call(sec.querySelectorAll('[data-help-text]'));
+          var title = (sec.querySelector('.help-section-title') || {}).textContent || '';
+          var words = title + ' ' + texts.map(function (el) { return el.getAttribute('data-help-text').replace(/<[^>]+>/g, ''); }).join(' ');
+          var match = !q || words.toLowerCase().indexOf(q) !== -1;
+          sec.classList.toggle('hidden-section', !match);
+          if (q && match) sec.setAttribute('data-match', ''); else sec.removeAttribute('data-match');
+          texts.forEach(function (el) {
             var raw = el.getAttribute('data-help-text');
-            var re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + ')', 'gi');
-            el.innerHTML = raw.replace(re, '<mark class="help-search-highlight">$1</mark>');
+            // Highlight in the words only, never inside a tag like <strong>
+            el.innerHTML = re ? raw.split(/(<[^>]+>)/).map(function (part, i) { return i % 2 ? part : part.replace(re, '<mark class="help-search-highlight">$1</mark>'); }).join('') : raw;
           });
-        }
+          show(sec);
+        });
       });
-    });
+    }
+    sections.forEach(show);
   }
-
-  document.addEventListener('DOMContentLoaded', function() {
-    initHelp('helpModal', 'helpSearch');
-  });
   // Esc closes help
-  document.addEventListener('keydown', function(e) {
+  document.addEventListener('keydown', function (e) {
     var modal = document.getElementById('helpModal');
     if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
       modal.classList.add('hidden');
       document.body.style.overflow = 'auto';
     }
   });
-  // Also init when modal is opened (in case DOMContentLoaded already fired)
-  var _orig = window.openHelp;
-  window.openHelpInit = function(modalId, searchId){
+  window.openHelpInit = function (modalId, searchId) {
     initHelp(modalId, searchId);
     // Opening this tool's help here counts too: the homepage stops showing its 'new' dot
-    try { const seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['guesser'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
+    try { var seen = JSON.parse(localStorage.getItem('openedHelp') || '{}'); seen['guesser'] = true; localStorage.setItem('openedHelp', JSON.stringify(seen)); } catch (_) { }
   };
 })();
 </script>
