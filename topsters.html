@@ -2509,50 +2509,104 @@
                         var bgR = +m[0], bgG = +m[1], bgB = +m[2];
                         var emptyFill = 'rgb(' + (bgR < 128 ? Math.min(255, bgR + 40) : Math.max(0, bgR - 30)) + ',' + (bgG < 128 ? Math.min(255, bgG + 40) : Math.max(0, bgG - 30)) + ',' + (bgB < 128 ? Math.min(255, bgB + 40) : Math.max(0, bgB - 30)) + ')';
 
-                        var canvasW, canvasH, cellStd;
-                        var LIST_W = (showTitles && grid.some(Boolean)) ? 220 : 0;
-                        var LIST_PAD = LIST_W > 0 ? 24 : 0;
-                        var AY_LIST_W = (layout === 'aboutYou' && showTitles && aboutYouGrid.some(function(c){ return c && c.album; })) ? 220 : 0;
-                        var AY_LIST_PAD = AY_LIST_W > 0 ? 28 : 0;
-                        if (layout === 'standard') {
-                            var tW = Math.max(1, gridWidth);
-                            var tRows = Math.max(1, Math.ceil(grid.length / tW));
-                            cellStd = Math.max(60, Math.round(700 / tW));
-                            canvasW = PAD * 2 + cellStd * tW + GAP * (tW - 1) + LIST_PAD + LIST_W;
-                            canvasH = PAD * 2 + TITLE_H + cellStd * tRows + GAP * (tRows - 1);
-                        } else if (layout === 'classic') {
-                            // classic: rows of 5,5,6,6,10,10 = 6 rows. Cell size based on widest row (10)
-                            var classicRows = [{ s: 0, e: 5, c: 5 }, { s: 5, e: 10, c: 5 }, { s: 10, e: 16, c: 6 }, { s: 16, e: 22, c: 6 }, { s: 22, e: 32, c: 10 }, { s: 32, e: 42, c: 10 }];
-                            var classicBaseW = 700;
-                            canvasW = PAD * 2 + classicBaseW + LIST_PAD + LIST_W;
-                            // Calculate actual height by summing row heights (each row's cell size = classicBaseW / cols)
-                            var classicH = 0;
-                            classicRows.forEach(function (row, ri) {
-                                var cs = Math.round((classicBaseW - GAP * (row.c - 1)) / row.c);
-                                classicH += cs + (ri < classicRows.length - 1 ? GAP : 0);
+                        // Lay out every cover first, then the names beside them, so the image can be sized to fit both
+                        var yStart = PAD + TITLE_H;
+                        var cells = [];     // { src, x, y, size, num }
+                        var captions = [];  // About You labels under each cover: { text, x, y, size }
+                        var textRows = [];  // one per row of covers: { top, height, items: [{ dim, text }] }
+                        var gridW = 0, gridH = 0;
+                        var nameOf = function (a) {
+                            var artist = (a.artist || '').trim(), t = (a.title || '').trim();
+                            return artist && t ? artist + ' - ' + t : (artist || t);
+                        };
+
+                        if (layout !== 'aboutYou') {
+                            // Every grid layout is a run of rows, each with its own number of covers and cover size
+                            var visRows = [];
+                            if (layout === 'standard') {
+                                var tW = Math.max(1, gridWidth), tRows = Math.max(1, Math.ceil(grid.length / tW));
+                                var stdCell = Math.max(60, Math.round(700 / tW));
+                                for (var sr = 0; sr < tRows; sr++) visRows.push({ start: sr * tW, end: Math.min((sr + 1) * tW, grid.length), cs: stdCell });
+                            } else if (layout === 'classic') {
+                                [[0, 5, 5], [5, 10, 5], [10, 16, 6], [16, 22, 6], [22, 32, 10], [32, 42, 10]].forEach(function (s) {
+                                    visRows.push({ start: s[0], end: s[1], cs: Math.round((700 - GAP * (s[2] - 1)) / s[2]) });
+                                });
+                            } else {
+                                TOP100_ROW_CONFIG.forEach(function (seg) {
+                                    var segCs = Math.round((700 - GAP * (seg.cols - 1)) / seg.cols);
+                                    for (var s = seg.start; s < seg.end; s += seg.cols) visRows.push({ start: s, end: Math.min(s + seg.cols, seg.end), cs: segCs });
+                                });
+                            }
+                            var ry = yStart;
+                            visRows.forEach(function (row, ri) {
+                                var n = row.end - row.start, items = [];
+                                for (var i = row.start; i < row.end; i++) {
+                                    cells.push({ src: grid[i] && grid[i].image, x: PAD + (i - row.start) * (row.cs + GAP), y: ry, size: row.cs, num: i + 1 });
+                                    if (grid[i]) items.push({ dim: showNumbers ? (i + 1) + '. ' : '', text: nameOf(grid[i]) });
+                                }
+                                gridW = Math.max(gridW, n * row.cs + (n - 1) * GAP);
+                                textRows.push({ top: ry, height: row.cs, items: items });
+                                ry += row.cs + (ri < visRows.length - 1 ? GAP : 0);
                             });
-                            canvasH = PAD * 2 + TITLE_H + classicH;
-                            cellStd = Math.round((classicBaseW - GAP * 9) / 10); // not used directly
-                        } else if (layout === 'classic2') {
-                            // classic2: TOP100_ROW_CONFIG segments, each with different col counts
-                            // Use widest segment (14 cols) to determine base width
-                            var c2BaseW = 700;
-                            canvasW = PAD * 2 + c2BaseW + LIST_PAD + LIST_W;
-                            // Sum total rows across all segments
-                            var c2TotalH = 0;
-                            var c2SegCount = TOP100_ROW_CONFIG.length;
-                            TOP100_ROW_CONFIG.forEach(function (seg, si) {
-                                var cs = Math.round((c2BaseW - GAP * (seg.cols - 1)) / seg.cols);
-                                var rows = Math.ceil((seg.end - seg.start) / seg.cols);
-                                c2TotalH += rows * cs + (rows - 1) * GAP + (si < c2SegCount - 1 ? GAP : 0);
-                            });
-                            canvasH = PAD * 2 + TITLE_H + c2TotalH;
-                            cellStd = Math.round((c2BaseW - GAP * 13) / 14);
+                            gridH = ry - yStart;
                         } else {
-                            cellStd = 110;
-                            canvasW = PAD * 2 + cellStd * 6 + GAP * 5 + AY_LIST_PAD + AY_LIST_W;
-                            canvasH = PAD * 2 + TITLE_H + 4 * (cellStd + 30 + GAP);
+                            var ayCs = 110, ayLabelH = 30;
+                            var ayCells = aboutYouGrid.map(function (c) { return c && typeof c === 'object' ? c : { album: null, label: '' }; });
+                            var ayRows = Math.max(1, Math.ceil(ayCells.length / 6));
+                            ayCells.forEach(function (cell, idx) {
+                                var x = PAD + (idx % 6) * (ayCs + GAP), y = yStart + Math.floor(idx / 6) * (ayCs + ayLabelH + GAP);
+                                cells.push({ src: cell.album && cell.album.image, x: x, y: y, size: ayCs, num: null });
+                                captions.push({ text: cell.label || '', x: x, y: y + ayCs + 5, size: ayCs });
+                            });
+                            for (var ar = 0; ar < ayRows; ar++) {
+                                var ayItems = [];
+                                ayCells.slice(ar * 6, ar * 6 + 6).forEach(function (cell) {
+                                    if (cell.album) ayItems.push({ dim: showAboutYouLabels && cell.label ? cell.label + ': ' : '', text: nameOf(cell.album) });
+                                });
+                                textRows.push({ top: yStart + ar * (ayCs + ayLabelH + GAP), height: ayCs + ayLabelH, items: ayItems });
+                            }
+                            gridW = ayCs * 6 + GAP * 5;
+                            gridH = ayRows * (ayCs + ayLabelH + GAP);
                         }
+
+                        // Names sit beside their own row, starting level with its top. One text size for the whole
+                        // image: as big as fits every row's names inside the row's height, never under 9px. A row
+                        // whose names still run past it pushes the next row's names down rather than overlapping.
+                        // Long names are never cut short: the image gets wider to fit them.
+                        var list = null;
+                        if (showTitles && textRows.some(function (r) { return r.items.length; })) {
+                            var LIST_FONT = 'Menlo, Consolas, "DejaVu Sans Mono", "Courier New", monospace';
+                            var LH_RATIO = 1.3;
+                            var fit = 14;
+                            textRows.forEach(function (r) { if (r.items.length) fit = Math.min(fit, r.height / (r.items.length * LH_RATIO)); });
+                            var fontPx = Math.max(9, Math.floor(fit));
+                            var lineH = Math.round(fontPx * LH_RATIO);
+                            var mctx = document.createElement('canvas').getContext('2d');
+                            mctx.font = fontPx + 'px ' + LIST_FONT;
+                            var maxLineW = Math.max(600, gridW * 1.5); // only stops a runaway name making a huge image
+                            var listW = 0, lines = [], nextTop = -Infinity, textBottom = 0;
+                            textRows.forEach(function (r) {
+                                if (!r.items.length) return;
+                                var ly = Math.max(r.top, nextTop);
+                                r.items.forEach(function (it) {
+                                    var dimW = it.dim ? mctx.measureText(it.dim).width : 0, txt = it.text;
+                                    if (dimW + mctx.measureText(txt).width > maxLineW) {
+                                        while (txt.length > 1 && dimW + mctx.measureText(txt + '…').width > maxLineW) txt = txt.slice(0, -1);
+                                        txt += '…';
+                                    }
+                                    listW = Math.max(listW, dimW + mctx.measureText(txt).width);
+                                    lines.push({ dim: it.dim, dimW: dimW, text: txt, y: ly });
+                                    ly += lineH;
+                                });
+                                textBottom = ly;
+                                nextTop = ly + Math.round(lineH / 2);
+                            });
+                            list = { font: fontPx + 'px ' + LIST_FONT, w: Math.ceil(listW), lines: lines, bottom: textBottom };
+                        }
+
+                        var LIST_PAD = list ? 24 : 0;
+                        var canvasW = PAD * 2 + gridW + (list ? LIST_PAD + list.w : 0);
+                        var canvasH = Math.max(yStart + gridH, list ? list.bottom : 0) + PAD;
 
                         var SCALE = 2;
                         var canvas = document.createElement('canvas');
@@ -2585,145 +2639,24 @@
                             }
                         }
 
-                        var yStart = PAD + TITLE_H;
-                        if (layout === 'standard') {
-                            var tW2 = Math.max(1, gridWidth);
-                            var exportCell = Math.max(60, Math.round(700 / tW2));
-                            grid.forEach(function (a, idx) { drawCell(a && a.image, PAD + (idx % tW2) * (exportCell + GAP), yStart + Math.floor(idx / tW2) * (exportCell + GAP), exportCell, idx + 1); });
-                            if (showTitles && LIST_W > 0) {
-                                var lx = PAD + tW2 * exportCell + (tW2 - 1) * GAP + LIST_PAD;
-                                ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-                                var ly = yStart;
-                                var HEADER_H = 11, ENTRY_H = 12, SEG_GAP = 8;
-                                for (var r = 0; r < gridHeight; r++) {
-                                    var segStart = r * tW2, segEnd = Math.min((r + 1) * tW2, grid.length);
-                                    var items = [];
-                                    for (var ii = segStart; ii < segEnd; ii++) { if (grid[ii]) items.push({ album: grid[ii], idx: ii }); }
-                                    if (items.length === 0) continue;
-                                    if (r > 0) { ly += SEG_GAP; }
-                                    // Section header
-                                    ctx.font = 'bold 8px "Courier New", monospace';
-                                    ctx.fillStyle = titleColor;
-                                    ctx.globalAlpha = 0.4;
-                                    ctx.fillText((segStart + 1) + '\u2013' + segEnd, lx, ly);
-                                    ctx.globalAlpha = 1;
-                                    ly += HEADER_H;
-                                    items.forEach(function (it) {
-                                        ctx.font = '9px "Courier New", monospace';
-                                        ctx.fillStyle = titleColor;
-                                        ctx.globalAlpha = 0.85;
-                                        var numPart = showNumbers ? (it.idx + 1) + '. ' : '';
-                                        var txt = numPart + it.album.title + ' \u2014 ' + it.album.artist;
-                                        // Clip text to LIST_W
-                                        while (txt.length > 2 && ctx.measureText(txt).width > LIST_W) txt = txt.slice(0, -1);
-                                        ctx.fillText(txt, lx, ly);
-                                        ctx.globalAlpha = 1;
-                                        ly += ENTRY_H;
-                                    });
-                                }
-                            }
-                        } else if (layout === 'classic') {
-                            var ry = yStart;
-                            var classicBaseW2 = 700;
-                            var classicSegs = [{ s: 0, e: 5, c: 5, label: '1\u20135' }, { s: 5, e: 10, c: 5, label: '6\u201310' }, { s: 10, e: 16, c: 6, label: '11\u201316' }, { s: 16, e: 22, c: 6, label: '17\u201322' }, { s: 22, e: 32, c: 10, label: '23\u201332' }, { s: 32, e: 42, c: 10, label: '33\u201342' }];
-                            classicSegs.forEach(function (row) {
-                                var cs = Math.round((classicBaseW2 - GAP * (row.c - 1)) / row.c);
-                                for (var i = row.s; i < row.e; i++) drawCell(grid[i] && grid[i].image, PAD + (i - row.s) * (cs + GAP), ry, cs, i + 1);
-                                ry += cs + GAP;
+                        cells.forEach(function (c) { drawCell(c.src, c.x, c.y, c.size, c.num); });
+
+                        captions.forEach(function (cap) {
+                            ctx.fillStyle = titleColor; ctx.font = '10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+                            var words = cap.text.split(' '), line = '', cy = cap.y;
+                            words.forEach(function (w) { var t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > cap.size - 4 && line) { ctx.fillText(line, cap.x + cap.size / 2, cy); cy += 12; line = w; } else line = t; });
+                            if (line) ctx.fillText(line, cap.x + cap.size / 2, cy);
+                        });
+
+                        if (list) {
+                            var lx = PAD + gridW + LIST_PAD;
+                            ctx.font = list.font; ctx.fillStyle = titleColor; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+                            list.lines.forEach(function (ln) {
+                                if (ln.dim) { ctx.globalAlpha = 0.55; ctx.fillText(ln.dim, lx, ln.y); }
+                                ctx.globalAlpha = 1;
+                                ctx.fillText(ln.text, lx + ln.dimW, ln.y);
                             });
-                            if (showTitles && LIST_W > 0) {
-                                var clx = PAD + classicBaseW2 + LIST_PAD;
-                                ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-                                var cly = yStart;
-                                var cHDR = 11, cENT = 12, cSEG = 8;
-                                classicSegs.forEach(function (seg, si) {
-                                    var items = [];
-                                    for (var ii = seg.s; ii < seg.e; ii++) { if (grid[ii]) items.push({ album: grid[ii], idx: ii }); }
-                                    if (items.length === 0) return;
-                                    if (si > 0) { cly += cSEG; }
-                                    ctx.font = 'bold 8px "Courier New",monospace'; ctx.fillStyle = titleColor; ctx.globalAlpha = 0.4;
-                                    ctx.fillText(seg.label, clx, cly); ctx.globalAlpha = 1; cly += cHDR;
-                                    items.forEach(function (it) {
-                                        ctx.font = '9px "Courier New",monospace'; ctx.fillStyle = titleColor; ctx.globalAlpha = 0.85;
-                                        var txt = (showNumbers ? (it.idx + 1) + '. ' : '') + it.album.title + ' \u2014 ' + it.album.artist;
-                                        while (txt.length > 2 && ctx.measureText(txt).width > LIST_W) txt = txt.slice(0, -1);
-                                        ctx.fillText(txt, clx, cly); ctx.globalAlpha = 1; cly += cENT;
-                                    });
-                                });
-                            }
-                        } else if (layout === 'classic2') {
-                            var ry2 = yStart;
-                            var c2BaseW2 = 700;
-                            TOP100_ROW_CONFIG.forEach(function (seg) {
-                                var cs = Math.round((c2BaseW2 - GAP * (seg.cols - 1)) / seg.cols), rows = Math.ceil((seg.end - seg.start) / seg.cols);
-                                for (var r = 0; r < rows; r++) for (var c = 0; c < seg.cols; c++) { var idx = seg.start + r * seg.cols + c; if (idx >= seg.end) break; drawCell(grid[idx] && grid[idx].image, PAD + c * (cs + GAP), ry2 + r * (cs + GAP), cs, idx + 1); }
-                                ry2 += rows * (cs + GAP);
-                            });
-                            if (showTitles && LIST_W > 0) {
-                                var c2lx = PAD + c2BaseW2 + LIST_PAD;
-                                ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-                                var c2ly = yStart;
-                                var c2HDR = 11, c2ENT = 12, c2SEG = 8;
-                                TOP100_ROW_CONFIG.forEach(function (seg, si) {
-                                    var items = [];
-                                    for (var ii = seg.start; ii < seg.end; ii++) { if (grid[ii]) items.push({ album: grid[ii], idx: ii }); }
-                                    if (items.length === 0) return;
-                                    if (si > 0) { c2ly += c2SEG; }
-                                    ctx.font = 'bold 8px "Courier New",monospace'; ctx.fillStyle = titleColor; ctx.globalAlpha = 0.4;
-                                    ctx.fillText((seg.start + 1) + '\u2013' + seg.end, c2lx, c2ly); ctx.globalAlpha = 1; c2ly += c2HDR;
-                                    items.forEach(function (it) {
-                                        ctx.font = '9px "Courier New",monospace'; ctx.fillStyle = titleColor; ctx.globalAlpha = 0.85;
-                                        var txt = (showNumbers ? (it.idx + 1) + '. ' : '') + it.album.title + ' \u2014 ' + it.album.artist;
-                                        while (txt.length > 2 && ctx.measureText(txt).width > LIST_W) txt = txt.slice(0, -1);
-                                        ctx.fillText(txt, c2lx, c2ly); ctx.globalAlpha = 1; c2ly += c2ENT;
-                                    });
-                                });
-                            }
-                        } else {
-                            var cs2 = cellStd, lH = 30;
-                            aboutYouGrid.map(function (c) { return c && typeof c === 'object' ? c : { album: null, label: '' }; }).forEach(function (raw, idx) {
-                                var col = idx % 6, row = Math.floor(idx / 6), x = PAD + col * (cs2 + GAP), y = yStart + row * (cs2 + lH + GAP);
-                                drawCell(raw.album && raw.album.image, x, y, cs2, null);
-                                ctx.fillStyle = titleColor; ctx.font = '10px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-                                var words = (raw.label || '').split(' '), line = '', ly = y + cs2 + 5;
-                                words.forEach(function (w) { var t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > cs2 - 4 && line) { ctx.fillText(line, x + cs2 / 2, ly); ly += 12; line = w; } else line = t; });
-                                if (line) ctx.fillText(line, x + cs2 / 2, ly);
-                            });
-                            if (AY_LIST_W > 0) {
-                                var aylx = PAD + cellStd * 6 + GAP * 5 + AY_LIST_PAD;
-                                ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-                                var ayLineH = 13;
-                                var filledCells = aboutYouGrid.filter(function(c){ return c && typeof c === 'object' && c.album; });
-                                filledCells.forEach(function(cell, fi) {
-                                    var cy = yStart + fi * ayLineH;
-                                    ctx.font = '9px "Courier New",monospace';
-                                    ctx.fillStyle = titleColor;
-                                    if (showAboutYouLabels) {
-                                        var labelPart = (cell.label || '') + ' \u2014 ';
-                                        ctx.globalAlpha = 0.7;
-                                        var labelW = ctx.measureText(labelPart).width;
-                                        if (labelW < AY_LIST_W) {
-                                            ctx.fillText(labelPart, aylx, cy);
-                                            ctx.globalAlpha = 1;
-                                            var albumPart = cell.album.title;
-                                            var remaining = AY_LIST_W - labelW;
-                                            while (albumPart.length > 2 && ctx.measureText(albumPart).width > remaining) albumPart = albumPart.slice(0, -1);
-                                            ctx.fillText(albumPart, aylx + labelW, cy);
-                                        } else {
-                                            ctx.globalAlpha = 0.7;
-                                            var truncLabel = cell.label || '';
-                                            while (truncLabel.length > 2 && ctx.measureText(truncLabel).width > AY_LIST_W) truncLabel = truncLabel.slice(0, -1);
-                                            ctx.fillText(truncLabel, aylx, cy);
-                                        }
-                                    } else {
-                                        ctx.globalAlpha = 1;
-                                        var entryTxt = cell.album.title + ' \u2014 ' + cell.album.artist;
-                                        while (entryTxt.length > 2 && ctx.measureText(entryTxt).width > AY_LIST_W) entryTxt = entryTxt.slice(0, -1);
-                                        ctx.fillText(entryTxt, aylx, cy);
-                                    }
-                                    ctx.globalAlpha = 1;
-                                });
-                            }
+                            ctx.globalAlpha = 1;
                         }
 
                         // Revoke all blob URLs now we're done drawing
@@ -2750,7 +2683,7 @@
                         resetBtn();
                     }
                 }
-            }, [layout, grid, aboutYouGrid, gridWidth, gridHeight, title, titleColor, bgColor, showNumbers, showTitles, gridGap, charts, currentChartId]);
+            }, [layout, grid, aboutYouGrid, gridWidth, gridHeight, title, titleColor, bgColor, showNumbers, showTitles, showAboutYouLabels, gridGap, charts, currentChartId]);
 
             const exportData = useCallback(() => {
                 const data = { layout, gridWidth, gridHeight, title, titleColor, bgColor, showTitles, grid, aboutYouGrid };
