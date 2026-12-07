@@ -689,6 +689,8 @@
             ? `bc|${item.bandcampUrl}`
             : item.collectionId ? `it|${item.collectionId}` : `t|${normalizeString(item.albumTitle || item.title || '')}|${normalizeString(item.artist || '')}`;
 
+        // New custom tiles start this colour (a plain grey); the colour picker changes it
+        const DEFAULT_TILE_COLOR = '#525252';
         const TIER_COLORS = { S: '#ff7f7f', A: '#ffbf7f', B: '#ffdf7f', C: '#ffff7f', D: '#bfff7f', E: '#7fff7f', F: '#7fbfff' };
         const DEFAULT_TIERS = ['S', 'A', 'B', 'C', 'D', 'E', 'F'];
         // Year boxes take digits only, at most 4 ("abc99999" becomes "9999")
@@ -827,7 +829,7 @@
             const [songsMode, setSongsMode] = useState(false);
             const [albumBackup, setAlbumBackup] = useState(null);
             const [title, setTitle] = useState('My Music Tier List');
-            const [bgColors, setBgColors] = useState(['#ff0080', '#7928ca']);
+            const [bgColors, setBgColors] = useState(['#0d0d1a', '#0a1520']);
             const [bgHasItems, setBgHasItems] = useState(false);
             const [editingTitle, setEditingTitle] = useState(false);
             const [tempTitle, setTempTitle] = useState('My Music Tier List');
@@ -874,7 +876,7 @@
             const openAlert = useCallback((message, title = 'Notice') => setAlertModal({ title, message }), []);
             const closeAlert = useCallback(() => setAlertModal(null), []);
             const [newTileTitle, setNewTileTitle] = useState('');
-            const [newTileColor, setNewTileColor] = useState('#8b5cf6');
+            const [newTileColor, setNewTileColor] = useState(DEFAULT_TILE_COLOR);
 
             // Sidebar modes:
             //  sidebarCollapsed=false, unrankedInSidebar=false → normal search sidebar
@@ -970,7 +972,7 @@
                         ghost.appendChild(overlay);
                     }
                 } else if (item.custom) {
-                    ghost.style.backgroundColor = item.color || '#8b5cf6';
+                    ghost.style.backgroundColor = item.color || DEFAULT_TILE_COLOR;
                     const span = document.createElement('span');
                     span.style.cssText = 'color:#fff;font-size:10px;font-weight:600;text-align:center;word-break:break-word;display:flex;align-items:center;justify-content:center;width:100%;height:100%;padding:4px;box-sizing:border-box;';
                     span.textContent = item.title;
@@ -1939,13 +1941,13 @@
                 setRenameModalOpen(false); setRenameItem(null); setRenameTitle('');
             }, [renameItem, renameTitle]);
             const cancelRename = useCallback(() => { setRenameModalOpen(false); setRenameItem(null); setRenameTitle(''); }, []);
-            const cancelCreateTile = useCallback(() => { setCreateTileModalOpen(false); setNewTileTitle(''); setNewTileColor('#8b5cf6'); }, []);
+            const cancelCreateTile = useCallback(() => { setCreateTileModalOpen(false); setNewTileTitle(''); setNewTileColor(DEFAULT_TILE_COLOR); }, []);
 
             const createCustomTile = useCallback(() => {
                 if (!newTileTitle.trim()) return;
                 const tile = { id: `custom-${Date.now()}-${Math.random()}`, title: newTileTitle, image: `data:image/svg+xml,${encodeURIComponent(`<svg width="200" height="200" xmlns="http://www.w3.org/2000/svg"><rect width="200" height="200" fill="${newTileColor}"/></svg>`)}`, artist: 'Custom', custom: true, color: newTileColor };
                 setTiers(prev => ({ ...prev, unranked: [...prev.unranked, tile] }));
-                setCreateTileModalOpen(false); setNewTileTitle(''); setNewTileColor('#8b5cf6');
+                setCreateTileModalOpen(false); setNewTileTitle(''); setNewTileColor(DEFAULT_TILE_COLOR);
             }, [newTileTitle, newTileColor]);
 
             const toggleSongsMode = useCallback(() => setModeWarningOpen(true), []);
@@ -2325,7 +2327,7 @@
                 >
                     {item.custom ? (
                         /* Custom colour tile — solid background + title text */
-                        <div className="w-16 h-16 md:w-20 md:h-20 rounded overflow-hidden relative flex items-center justify-center" style={{ backgroundColor: item.color || '#8b5cf6' }}>
+                        <div className="w-16 h-16 md:w-20 md:h-20 rounded overflow-hidden relative flex items-center justify-center" style={{ backgroundColor: item.color || DEFAULT_TILE_COLOR }}>
                             <span className="text-white text-[10px] font-semibold text-center leading-tight px-1 break-words" style={{ wordBreak: 'break-word', maxWidth: '100%' }}>{item.title}</span>
                         </div>
                     ) : item.trackNumber !== undefined ? (
@@ -2346,8 +2348,8 @@
                     </div>
                     {showReorderButtons && (
                         <div className="absolute bottom-1 right-1 flex gap-1 opacity-0 group-hover:opacity-100 transition-all z-10">
-                            <button onClick={() => moveItemLeft(tier, item.id)} className="bg-purple-500 hover:bg-purple-600 text-white p-1 rounded" title="Move left one"><ArrowLeft className="w-3 h-3" /></button>
-                            <button onClick={() => moveItemRight(tier, item.id)} className="bg-purple-500 hover:bg-purple-600 text-white p-1 rounded" title="Move right one"><ArrowRight className="w-3 h-3" /></button>
+                            <button onClick={() => moveItemLeft(tier, item.id)} className="bg-black/70 hover:bg-black/90 text-white p-1 rounded" title="Move left one"><ArrowLeft className="w-3 h-3" /></button>
+                            <button onClick={() => moveItemRight(tier, item.id)} className="bg-black/70 hover:bg-black/90 text-white p-1 rounded" title="Move right one"><ArrowRight className="w-3 h-3" /></button>
                         </div>
                     )}
                 </div>
@@ -2361,8 +2363,8 @@
                     data-touch-tier="unranked"
                     className={`tier-slot rounded-lg bg-white/5 p-2 flex flex-wrap gap-2 items-center content-start ${dragOverTier === 'unranked' && dropInsertIndex === null && !(tiers.unranked?.length > 0) ? 'drag-over' : ''}`}
                 >
-                    <div onClick={() => setCreateTileModalOpen(true)} role="button" tabIndex={0} aria-label="Create a custom tile" onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCreateTileModalOpen(true); } }} className="w-16 h-16 md:w-20 md:h-20 rounded bg-purple-500/20 border-2 border-dashed border-purple-500/50 flex items-center justify-center cursor-pointer hover:bg-purple-500/30 transition-all shrink-0">
-                        <Plus className="w-8 h-8 text-purple-400" />
+                    <div onClick={() => setCreateTileModalOpen(true)} role="button" tabIndex={0} aria-label="Create a custom tile" onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCreateTileModalOpen(true); } }} className="w-16 h-16 md:w-20 md:h-20 rounded bg-white/5 border-2 border-dashed border-white/20 flex items-center justify-center cursor-pointer hover:bg-white/10 hover:border-white/40 transition-all shrink-0">
+                        <Plus className="w-8 h-8 text-white/50" />
                     </div>
                     {tiers.unranked?.length === 0 && <span className="text-white/30 text-sm ml-2 self-center">Add custom tiles or drag items here</span>}
                     {renderTierItems('unranked', tiers.unranked || [])}
