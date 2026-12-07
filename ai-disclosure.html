@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="theme-color" content="#000000">
+    <title>AI Disclosure · µsic tools</title>
+    <meta name="description" content="Why kibben made µsic tools, how much of it was written with AI, and where its music info comes from.">
+    <meta name="author" content="kibben">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://usic-tools.vercel.app/ai-disclosure">
+    <!-- Same look as 404.html: drifting blobs, centred title, one pill button -->
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; }
+        html, body { min-height: 100%; background: #000; }
+        body {
+            font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+            color: #fff;
+            overflow-x: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+        .blobs { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+        .blob {
+            position: absolute;
+            width: 900px;
+            height: 900px;
+            border-radius: 9999px;
+            opacity: 0.7;
+            filter: blur(64px);
+            top: 50%;
+        }
+        .blob1 {
+            background: radial-gradient(circle, #ff0080 0%, transparent 70%);
+            left: 33.333%;
+            transform: translate(-50%, -50%);
+            animation: blob1 12s ease-in-out infinite;
+        }
+        .blob2 {
+            background: radial-gradient(circle, #7928ca 0%, transparent 70%);
+            right: 33.333%;
+            transform: translate(50%, -50%);
+            animation: blob2 12s ease-in-out infinite;
+        }
+        @keyframes blob1 {
+            0%, 100% { transform: translate(-50%, -50%) scale(1); }
+            33% { transform: translate(calc(-50% + 150px), calc(-50% + 100px)) scale(1.2); }
+            66% { transform: translate(calc(-50% - 100px), calc(-50% + 150px)) scale(0.9); }
+        }
+        @keyframes blob2 {
+            0%, 100% { transform: translate(50%, -50%) scale(1); }
+            33% { transform: translate(calc(50% - 150px), calc(-50% - 100px)) scale(0.9); }
+            66% { transform: translate(calc(50% + 100px), calc(-50% - 150px)) scale(1.2); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .blob { animation: none; }
+        }
+        main {
+            position: relative;
+            z-index: 1;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 5rem 1.5rem;
+        }
+        h1 {
+            font-size: clamp(2.5rem, 8vw, 3.75rem);
+            font-weight: 700;
+            line-height: 1;
+            text-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+        }
+        /* Long text reads better left-aligned, so only the title and button are centred */
+        .text { max-width: 36rem; text-align: left; margin-top: 0.75rem; }
+        p {
+            margin-top: 1rem;
+            color: #d1d5db;
+            font-size: 1.125rem;
+            line-height: 1.65;
+        }
+        /* A bigger gap where the page moves on to a new topic */
+        p.next { margin-top: 2.25rem; }
+        p a {
+            color: #fff;
+            text-decoration: underline;
+            text-decoration-color: rgba(255, 255, 255, 0.4);
+            text-underline-offset: 3px;
+            transition: text-decoration-color 0.2s;
+        }
+        p a:hover { text-decoration-color: #fff; }
+
+        a.home {
+            display: inline-block;
+            margin-top: 3rem;
+            padding: 0.75rem 1.5rem;
+            border-radius: 9999px;
+            color: #fff;
+            text-decoration: none;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            transition: background 0.2s, transform 0.2s;
+        }
+        a.home:hover { background: rgba(255, 255, 255, 0.15); transform: scale(1.04); }
+        a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    </style>
+</head>
+
+<body>
+    <div class="blobs" aria-hidden="true">
+        <div class="blob blob1"></div>
+        <div class="blob blob2"></div>
+    </div>
+    <main>
+        <h1>AI Disclosure</h1>
+
+        <div class="text">
+            <p>I made µsic tools because I kept wanting music tools that either didn't exist or didn't work the way I wanted.</p>
+            <p>The first thing I really wanted was a bubble sort ranker for any artist, because I was doing them with my friends all the time. That became the <a href="/ranker">Ranker</a>.</p>
+            <p>I was also really frustrated with <a href="https://topsters.org/" target="_blank" rel="noopener noreferrer">Topsters 3</a> after the original Topsters site got taken down, which is where my <a href="/topsters">Topsters</a> came from. And I played a lot of <a href="https://yeezle.xyz/" target="_blank" rel="noopener noreferrer">Yeezle</a>, which led to the <a href="/guesser">Guesser</a>: the same kind of guessing game, but for any artist.</p>
+            <p>I also wanted to make tier lists of different songs from albums, which isn't an option anywhere as far as I know. So the <a href="/tierlist">Tier List</a> lets you rank single songs as well as whole albums.</p>
+
+            <p class="next">I wrote about 90% of µsic tools myself. That's the backend: the code that makes the tools work behind the scenes.</p>
+            <p>The other 10% is the frontend, meaning how the pages look. I left that part to my local Ollama model and Claude. My <a href="https://kibben.neocities.org/legacy%20song%20ranker" target="_blank" rel="noopener noreferrer">legacy song ranker</a> on neocities was the basis of the frontend, and it was written by my Ollama model. I then fixed it up by hand myself, with further refinements made with Claude.</p>
+
+            <p class="next">There's no music database behind µsic tools. When you search for something, your browser asks Apple's iTunes Search API or Deezer's API for it directly. Both are free and don't need an account or a key. They answer using JSONP, an older way of loading data that works from any web page, so no server has to sit in the middle.</p>
+            <p>Most of the site runs on iTunes. When you search for an artist, iTunes sends back the artists that match. Picking one asks iTunes for up to 200 of their releases, and picking albums asks for every song on them, along with track numbers, song lengths, release dates and cover art. All of the Guesser's clues come from that info, and the Ranker also gets iTunes' 30 second previews so you can hear the two songs you're choosing between. The Tier List gets its albums and songs from iTunes too.</p>
+            <p>Apple's catalogue is messy, so the Ranker and Guesser tidy it up. Apple calls every release an album, singles included, and lists every deluxe edition, remaster and clean version separately. So a release with fewer than 6 tracks counts as a single or EP, live albums and compilations are kept apart from studio albums, all the editions of one album count as one album, and the different versions of a song (like a remaster and a live take) count as one song.</p>
+            <p>Topsters searches Deezer first, because Apple's search misses some albums and Deezer has artist photos. Apple gets asked at the same time, fills in anything Deezer doesn't have, and takes over completely if Deezer fails or finds nothing. Deezer's search doesn't include release years, so those are looked up album by album for the results on screen. Covers from both are loaded at 600 by 600 pixels so your chart stays sharp when you save it.</p>
+            <p>The site used to use Last.fm as well, to fill in the gaps in Apple's search, until Last.fm put its API behind a paywall. That's why Topsters moved to Deezer.</p>
+            <p>The Ranker can also import albums straight from a Bandcamp link. Bandcamp doesn't let other sites read its pages, so a small server function on µsic tools fetches the page and hands it back. And if you import your RateYourMusic ratings (an experimental feature in the beta menu), the site looks up your top albums on iTunes in the background so the Ranker and Guesser can suggest them. The file itself stays in your browser.</p>
+        </div>
+
+        <a class="home" href="/">return to µsic tools</a>
+    </main>
+</body>
+
+</html>
