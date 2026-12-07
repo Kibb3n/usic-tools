@@ -852,6 +852,58 @@
             );
         }
         // ── end shared page header ───────────────────────────────────────────────────
+        // ── Shared popup ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+        // Every popup looks the same: a dark backdrop over the page, a frosted-glass card, a big white title with a close (✕)
+        // button, grey text, a white main button and a see-through Cancel button. Red is only for a button that deletes
+        // something or costs you a game. Clicking the backdrop, pressing Esc and the ✕ all do what Cancel does. With two
+        // popups open, Esc closes only the top one. Size and scrolling can be changed with className (max-w-md by default).
+        const POPUP_TEXT = 'text-gray-300';
+        const POPUP_LABEL = 'block text-sm font-medium text-white/50 mb-2';
+        const POPUP_INPUT = 'w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50';
+        const POPUP_BTN = 'flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+        const POPUP_BTN_CANCEL = 'flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 transition-colors';
+        const POPUP_BTN_DANGER = 'flex-1 px-6 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold transition-colors';
+        const openPopups = [];
+        function Popup({ title, onClose, className = 'max-w-md max-h-[90vh] overflow-y-auto', children }) {
+            const closeRef = React.useRef(onClose);
+            closeRef.current = onClose;
+            const titleId = React.useId();
+            // Only a click that starts and ends on the backdrop closes, so dragging out of a text box doesn't
+            const pressedBackdrop = React.useRef(false);
+            React.useEffect(() => {
+                const me = {};
+                openPopups.push(me);
+                const onKey = (e) => {
+                    if (e.key !== 'Escape' || openPopups[openPopups.length - 1] !== me) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeRef.current();
+                };
+                window.addEventListener('keydown', onKey, true);
+                return () => {
+                    window.removeEventListener('keydown', onKey, true);
+                    openPopups.splice(openPopups.indexOf(me), 1);
+                };
+            }, []);
+            return (
+                <div
+                    className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    onMouseDown={e => { pressedBackdrop.current = e.target === e.currentTarget; }}
+                    onClick={e => { if (pressedBackdrop.current && e.target === e.currentTarget) closeRef.current(); pressedBackdrop.current = false; }}
+                >
+                    <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`bg-white/10 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 w-full border border-white/20 shadow-2xl ${className}`}>
+                        <div className="flex items-center justify-between gap-4 mb-6 flex-shrink-0">
+                            <h3 id={titleId} className="text-2xl font-bold text-white">{title}</h3>
+                            <button type="button" onClick={() => closeRef.current()} aria-label="Close" className="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
+                                <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                            </button>
+                        </div>
+                        {children}
+                    </div>
+                </div>
+            );
+        }
+        // ── end shared popup ─────────────────────────────────────────────────────────
         // ── Shared keyboard shortcuts ── the same in ranker.html, topsters.html and tierlist.html; keep the copies identical ──
         // The usual keys for the usual jobs, so nothing here fights the browser: Ctrl, or ⌘ on a Mac (Ctrl works there too).
         // Undo is Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z (⇧⌘Z on a Mac, where ⌘Y is the browser's history) and Ctrl+S saves
@@ -2312,6 +2364,7 @@
                 setRenameTitle('');
                 setRenameArtist('');
             }, [renameIndex, renameTitle, renameArtist, grid, saveToHistory]);
+            const cancelRename = useCallback(() => { setRenameModalOpen(false); setRenameIndex(null); setRenameTitle(''); setRenameArtist(''); }, []);
 
             const handleRenameKeyPress = useCallback((e) => {
                 if (e.key === 'Enter') {
@@ -2349,6 +2402,7 @@
                 setRenameAboutYouTitle('');
                 setRenameAboutYouArtist('');
             }, [renameAboutYouIndex, renameAboutYouLabel, renameAboutYouTitle, renameAboutYouArtist, aboutYouGrid, saveToHistory]);
+            const cancelAboutYouRename = useCallback(() => { setRenameAboutYouIndex(null); setRenameAboutYouLabel(''); setRenameAboutYouTitle(''); setRenameAboutYouArtist(''); }, []);
 
             const switchLayout = useCallback((newLayout) => {
                 const curLayout = liveLayoutRef.current;
@@ -2788,6 +2842,7 @@
                 setCustomTitle('');
                 setCustomArtist('');
             }, [pendingImage, customTitle, customArtist]);
+            const cancelImageUpload = useCallback(() => { setShowImageModal(false); setPendingImage(null); setCustomTitle(''); setCustomArtist(''); }, []);
 
             const handleImageUploadKeyPress = useCallback((e) => {
                 if (e.key === 'Enter') {
@@ -2847,216 +2902,150 @@
                     <AnimatedBackground colors={bgColors} />
 
                     {renameModalOpen && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-                            <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-4">Rename Album</h3>
-                                <div className="space-y-3 mb-6">
-                                    <div>
-                                        <label className="block text-white text-sm font-medium mb-2">Album Title</label>
-                                        <input
-                                            type="text"
-                                            value={renameTitle}
-                                            onChange={(e) => setRenameTitle(e.target.value)}
-                                            placeholder="Album title"
-                                            className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
-                                            autoFocus
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-white text-sm font-medium mb-2">Artist Name</label>
-                                        <input
-                                            type="text"
-                                            value={renameArtist}
-                                            onChange={(e) => setRenameArtist(e.target.value)}
-                                            placeholder="Artist"
-                                            className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
-                                        />
-                                    </div>
+                        <Popup title="Rename Album" onClose={cancelRename}>
+                            <div className="space-y-3 mb-6">
+                                <div>
+                                    <label className={POPUP_LABEL}>Album Title</label>
+                                    <input
+                                        type="text"
+                                        value={renameTitle}
+                                        onChange={(e) => setRenameTitle(e.target.value)}
+                                        onKeyDown={handleRenameKeyPress}
+                                        placeholder="Album title"
+                                        className={POPUP_INPUT}
+                                        autoFocus
+                                    />
                                 </div>
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => {
-                                            setRenameModalOpen(false);
-                                            setRenameIndex(null);
-                                            setRenameTitle('');
-                                            setRenameArtist('');
-                                        }}
-                                        className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        onClick={confirmRename}
-                                        className="flex-1 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg font-semibold transition-colors"
-                                    >
-                                        Rename
-                                    </button>
+                                <div>
+                                    <label className={POPUP_LABEL}>Artist Name</label>
+                                    <input
+                                        type="text"
+                                        value={renameArtist}
+                                        onChange={(e) => setRenameArtist(e.target.value)}
+                                        onKeyDown={handleRenameKeyPress}
+                                        placeholder="Artist"
+                                        className={POPUP_INPUT}
+                                    />
                                 </div>
                             </div>
-                        </div>
+                            <div className="flex gap-3">
+                                <button onClick={cancelRename} className={POPUP_BTN_CANCEL}>Cancel</button>
+                                <button onClick={confirmRename} className={POPUP_BTN}>Rename</button>
+                            </div>
+                        </Popup>
                     )}
 
                     {renameAboutYouIndex !== null && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-                            <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl w-full">
-                                <h3 className="text-xl font-bold text-white mb-4">Edit Slot</h3>
-                                <div className="space-y-3 mb-6">
-                                    <div>
-                                        <label className="block text-white text-sm font-medium mb-2">Label</label>
-                                        <input
-                                            type="text"
-                                            value={renameAboutYouLabel}
-                                            onChange={(e) => setRenameAboutYouLabel(e.target.value)}
-                                            onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); if (e.key === 'Escape') { setRenameAboutYouIndex(null); setRenameAboutYouLabel(''); setRenameAboutYouTitle(''); setRenameAboutYouArtist(''); } }}
-                                            placeholder="Label"
-                                            className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
-                                            autoFocus
-                                        />
-                                    </div>
-                                    {renameAboutYouIndex !== null && aboutYouGrid[renameAboutYouIndex]?.album && (
-                                        <>
-                                            <div>
-                                                <label className="block text-white text-sm font-medium mb-2">Album Title</label>
-                                                <input
-                                                    type="text"
-                                                    value={renameAboutYouTitle}
-                                                    onChange={(e) => setRenameAboutYouTitle(e.target.value)}
-                                                    onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); }}
-                                                    placeholder="Album title"
-                                                    className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label className="block text-white text-sm font-medium mb-2">Artist</label>
-                                                <input
-                                                    type="text"
-                                                    value={renameAboutYouArtist}
-                                                    onChange={(e) => setRenameAboutYouArtist(e.target.value)}
-                                                    onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); }}
-                                                    placeholder="Artist"
-                                                    className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
-                                                />
-                                            </div>
-                                        </>
-                                    )}
+                        <Popup title="Edit Slot" onClose={cancelAboutYouRename}>
+                            <div className="space-y-3 mb-6">
+                                <div>
+                                    <label className={POPUP_LABEL}>Label</label>
+                                    <input
+                                        type="text"
+                                        value={renameAboutYouLabel}
+                                        onChange={(e) => setRenameAboutYouLabel(e.target.value)}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); }}
+                                        placeholder="Label"
+                                        className={POPUP_INPUT}
+                                        autoFocus
+                                    />
                                 </div>
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => { setRenameAboutYouIndex(null); setRenameAboutYouLabel(''); setRenameAboutYouTitle(''); setRenameAboutYouArtist(''); }}
-                                        className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        onClick={confirmAboutYouRename}
-                                        className="flex-1 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg font-semibold transition-colors"
-                                    >
-                                        Save
-                                    </button>
-                                </div>
+                                {aboutYouGrid[renameAboutYouIndex]?.album && (
+                                    <>
+                                        <div>
+                                            <label className={POPUP_LABEL}>Album Title</label>
+                                            <input
+                                                type="text"
+                                                value={renameAboutYouTitle}
+                                                onChange={(e) => setRenameAboutYouTitle(e.target.value)}
+                                                onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); }}
+                                                placeholder="Album title"
+                                                className={POPUP_INPUT}
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className={POPUP_LABEL}>Artist</label>
+                                            <input
+                                                type="text"
+                                                value={renameAboutYouArtist}
+                                                onChange={(e) => setRenameAboutYouArtist(e.target.value)}
+                                                onKeyDown={(e) => { if (e.key === 'Enter') confirmAboutYouRename(); }}
+                                                placeholder="Artist"
+                                                className={POPUP_INPUT}
+                                            />
+                                        </div>
+                                    </>
+                                )}
                             </div>
-                        </div>
+                            <div className="flex gap-3">
+                                <button onClick={cancelAboutYouRename} className={POPUP_BTN_CANCEL}>Cancel</button>
+                                <button onClick={confirmAboutYouRename} className={POPUP_BTN}>Save</button>
+                            </div>
+                        </Popup>
                     )}
 
                     {showConfirm && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-                            <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-3">Clear Entire Grid?</h3>
-                                <p className="text-gray-400 mb-6">This will remove all albums from the grid.</p>
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => setShowConfirm(false)}
-                                        className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        onClick={clearGrid}
-                                        className="flex-1 px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg font-semibold transition-colors"
-                                    >
-                                        Clear Grid
-                                    </button>
-                                </div>
+                        <Popup title="Clear Entire Grid?" onClose={() => setShowConfirm(false)}>
+                            <p className={`${POPUP_TEXT} mb-6`}>This will remove all albums from the grid.</p>
+                            <div className="flex gap-3">
+                                <button onClick={() => setShowConfirm(false)} className={POPUP_BTN_CANCEL}>Cancel</button>
+                                <button onClick={clearGrid} className={POPUP_BTN_DANGER}>Clear Grid</button>
                             </div>
-                        </div>
+                        </Popup>
                     )}
 
-                    {/* Generic confirm modal */}
+                    {/* Generic confirm popup */}
                     {confirmModal && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={closeConfirmModal}>
-                            <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-                                <h3 className="text-xl font-bold text-white mb-3">{confirmModal.title}</h3>
-                                <p className="text-gray-400 mb-6">{confirmModal.message}</p>
-                                <div className="flex gap-3">
-                                    <button onClick={closeConfirmModal} className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors">Cancel</button>
-                                    <button onClick={() => { confirmModal.onConfirm(); closeConfirmModal(); }} className="flex-1 px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg font-semibold transition-colors">Delete</button>
-                                </div>
+                        <Popup title={confirmModal.title} onClose={closeConfirmModal}>
+                            <p className={`${POPUP_TEXT} mb-6`}>{confirmModal.message}</p>
+                            <div className="flex gap-3">
+                                <button onClick={closeConfirmModal} className={POPUP_BTN_CANCEL}>Cancel</button>
+                                <button onClick={() => { confirmModal.onConfirm(); closeConfirmModal(); }} className={POPUP_BTN_DANGER}>Delete</button>
                             </div>
-                        </div>
+                        </Popup>
                     )}
 
-                    {/* Alert modal */}
+                    {/* Alert popup */}
                     {alertModal && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={closeAlert}>
-                            <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-                                <h3 className="text-xl font-bold text-white mb-3">{alertModal.title}</h3>
-                                <p className="text-gray-400 mb-6">{alertModal.message}</p>
-                                <button onClick={closeAlert} className="w-full px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors">OK</button>
-                            </div>
-                        </div>
+                        <Popup title={alertModal.title} onClose={closeAlert}>
+                            <p className={`${POPUP_TEXT} mb-6`}>{alertModal.message}</p>
+                            <button onClick={closeAlert} autoFocus className={`${POPUP_BTN} w-full`}>OK</button>
+                        </Popup>
                     )}
 
                     {showImageModal && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-                            <div className="bg-gray-900 border border-white/20 rounded-2xl p-6 max-w-md mx-4 shadow-2xl">
-                                <h3 className="text-xl font-bold text-white mb-4">Add Custom Album</h3>
-                                {pendingImage && (
-                                    <img src={pendingImage} alt="Preview" className="w-32 h-32 rounded-lg mx-auto mb-4 object-cover" />
-                                )}
-                                <div className="space-y-3 mb-6">
-                                    <div>
-                                        <label className="block text-white text-sm font-medium mb-2">Album Title</label>
-                                        <input
-                                            type="text"
-                                            value={customTitle}
-                                            onChange={(e) => setCustomTitle(e.target.value)}
-                                            placeholder="Album title"
-                                            className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
-                                            autoFocus
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-white text-sm font-medium mb-2">Artist Name</label>
-                                        <input
-                                            type="text"
-                                            value={customArtist}
-                                            onChange={(e) => setCustomArtist(e.target.value)}
-                                            placeholder="Artist"
-                                            className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
-                                        />
-                                    </div>
+                        <Popup title="Add Custom Album" onClose={cancelImageUpload}>
+                            {pendingImage && (
+                                <img src={pendingImage} alt="Preview" className="w-32 h-32 rounded-xl mx-auto mb-4 object-cover" />
+                            )}
+                            <div className="space-y-3 mb-6">
+                                <div>
+                                    <label className={POPUP_LABEL}>Album Title</label>
+                                    <input
+                                        type="text"
+                                        value={customTitle}
+                                        onChange={(e) => setCustomTitle(e.target.value)}
+                                        placeholder="Album title"
+                                        className={POPUP_INPUT}
+                                        autoFocus
+                                    />
                                 </div>
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => {
-                                            setShowImageModal(false);
-                                            setPendingImage(null);
-                                            setCustomTitle('');
-                                            setCustomArtist('');
-                                        }}
-                                        className="flex-1 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg transition-colors"
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        onClick={confirmImageUpload}
-                                        className="flex-1 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg font-semibold transition-colors"
-                                    >
-                                        Add to Library
-                                    </button>
+                                <div>
+                                    <label className={POPUP_LABEL}>Artist Name</label>
+                                    <input
+                                        type="text"
+                                        value={customArtist}
+                                        onChange={(e) => setCustomArtist(e.target.value)}
+                                        placeholder="Artist"
+                                        className={POPUP_INPUT}
+                                    />
                                 </div>
                             </div>
-                        </div>
+                            <div className="flex gap-3">
+                                <button onClick={cancelImageUpload} className={POPUP_BTN_CANCEL}>Cancel</button>
+                                <button onClick={confirmImageUpload} className={POPUP_BTN}>Add to Library</button>
+                            </div>
+                        </Popup>
                     )}
 
                     <div className="relative z-10">
@@ -4103,18 +4092,16 @@
     </script>
 
     <!-- Help Modal -->
-    <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
-        style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);"
-        onclick="if(event.target===this){this.classList.add('hidden');document.body.style.overflow='auto';}">
+    <div id="helpModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        onmousedown="this._pressed = event.target === this"
+        onclick="if(event.target===this&&this._pressed){this.classList.add('hidden');document.body.style.overflow='auto';}this._pressed=false;">
         <div class="w-full max-w-2xl" onclick="event.stopPropagation()">
-            <div class="rounded-3xl p-6 shadow-2xl"
-                style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
-                <div class="flex items-center justify-between mb-4">
+            <div class="bg-white/10 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 border border-white/20 shadow-2xl" role="dialog" aria-modal="true" aria-label="Help">
+                <div class="flex items-center justify-between gap-4 mb-6">
                     <h3 class="text-2xl font-bold text-white">Help</h3>
                     <button aria-label="Close help"
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
-                        class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
-                        style="background: rgba(255,255,255,0.1);">
+                        class="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
                         <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                         </svg>

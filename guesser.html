@@ -678,27 +678,15 @@
         const ConfirmDialog = ({ isOpen, onConfirm, onCancel, title, message, confirmLabel }) => {
             if (!isOpen) return null;
 
+            // Every question here costs something (a game counted as a loss, or an artist taken out), so its button is red
             return (
-                <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white/10 backdrop-blur-2xl rounded-2xl p-6 max-w-md w-full border border-white/20">
-                        <h3 className="text-xl font-bold text-white mb-3">{title}</h3>
-                        <p className="text-gray-300 mb-6">{message}</p>
-                        <div className="flex gap-3">
-                            <button
-                                onClick={onCancel}
-                                className="flex-1 px-4 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={onConfirm}
-                                className="flex-1 px-4 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold"
-                            >
-                                {confirmLabel || 'Confirm'}
-                            </button>
-                        </div>
+                <Popup title={title} onClose={onCancel}>
+                    <p className={`${POPUP_TEXT} mb-6`}>{message}</p>
+                    <div className="flex gap-3">
+                        <button onClick={onCancel} className={POPUP_BTN_CANCEL}>Cancel</button>
+                        <button onClick={onConfirm} className={POPUP_BTN_DANGER}>{confirmLabel || 'Confirm'}</button>
                     </div>
-                </div>
+                </Popup>
             );
         };
 
@@ -739,6 +727,58 @@
             );
         }
         // ── end shared page header ───────────────────────────────────────────────────
+        // ── Shared popup ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+        // Every popup looks the same: a dark backdrop over the page, a frosted-glass card, a big white title with a close (✕)
+        // button, grey text, a white main button and a see-through Cancel button. Red is only for a button that deletes
+        // something or costs you a game. Clicking the backdrop, pressing Esc and the ✕ all do what Cancel does. With two
+        // popups open, Esc closes only the top one. Size and scrolling can be changed with className (max-w-md by default).
+        const POPUP_TEXT = 'text-gray-300';
+        const POPUP_LABEL = 'block text-sm font-medium text-white/50 mb-2';
+        const POPUP_INPUT = 'w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50';
+        const POPUP_BTN = 'flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+        const POPUP_BTN_CANCEL = 'flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 transition-colors';
+        const POPUP_BTN_DANGER = 'flex-1 px-6 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold transition-colors';
+        const openPopups = [];
+        function Popup({ title, onClose, className = 'max-w-md max-h-[90vh] overflow-y-auto', children }) {
+            const closeRef = React.useRef(onClose);
+            closeRef.current = onClose;
+            const titleId = React.useId();
+            // Only a click that starts and ends on the backdrop closes, so dragging out of a text box doesn't
+            const pressedBackdrop = React.useRef(false);
+            React.useEffect(() => {
+                const me = {};
+                openPopups.push(me);
+                const onKey = (e) => {
+                    if (e.key !== 'Escape' || openPopups[openPopups.length - 1] !== me) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeRef.current();
+                };
+                window.addEventListener('keydown', onKey, true);
+                return () => {
+                    window.removeEventListener('keydown', onKey, true);
+                    openPopups.splice(openPopups.indexOf(me), 1);
+                };
+            }, []);
+            return (
+                <div
+                    className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    onMouseDown={e => { pressedBackdrop.current = e.target === e.currentTarget; }}
+                    onClick={e => { if (pressedBackdrop.current && e.target === e.currentTarget) closeRef.current(); pressedBackdrop.current = false; }}
+                >
+                    <div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`bg-white/10 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 w-full border border-white/20 shadow-2xl ${className}`}>
+                        <div className="flex items-center justify-between gap-4 mb-6 flex-shrink-0">
+                            <h3 id={titleId} className="text-2xl font-bold text-white">{title}</h3>
+                            <button type="button" onClick={() => closeRef.current()} aria-label="Close" className="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
+                                <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                            </button>
+                        </div>
+                        {children}
+                    </div>
+                </div>
+            );
+        }
+        // ── end shared popup ─────────────────────────────────────────────────────────
 
         // --- Background component ---
         function AnimatedBackground({ colors }) {
@@ -2679,18 +2719,16 @@
     </script>
 
     <!-- Help Modal -->
-    <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
-        style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);"
-        onclick="if(event.target===this){this.classList.add('hidden');document.body.style.overflow='auto';}">
+    <div id="helpModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+        onmousedown="this._pressed = event.target === this"
+        onclick="if(event.target===this&&this._pressed){this.classList.add('hidden');document.body.style.overflow='auto';}this._pressed=false;">
         <div class="w-full max-w-2xl" onclick="event.stopPropagation()">
-            <div class="rounded-3xl p-6 shadow-2xl"
-                style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
-                <div class="flex items-center justify-between mb-4">
+            <div class="bg-white/10 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 border border-white/20 shadow-2xl" role="dialog" aria-modal="true" aria-label="Help">
+                <div class="flex items-center justify-between gap-4 mb-6">
                     <h3 class="text-2xl font-bold text-white">Help</h3>
                     <button aria-label="Close help"
                         onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
-                        class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
-                        style="background: rgba(255,255,255,0.1);">
+                        class="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
                         <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                         </svg>

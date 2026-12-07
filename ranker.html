@@ -1117,6 +1117,58 @@ return (
 );
 }
 // ── end shared page header ───────────────────────────────────────────────────
+// ── Shared popup ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+// Every popup looks the same: a dark backdrop over the page, a frosted-glass card, a big white title with a close (✕)
+// button, grey text, a white main button and a see-through Cancel button. Red is only for a button that deletes
+// something or costs you a game. Clicking the backdrop, pressing Esc and the ✕ all do what Cancel does. With two
+// popups open, Esc closes only the top one. Size and scrolling can be changed with className (max-w-md by default).
+const POPUP_TEXT = 'text-gray-300';
+const POPUP_LABEL = 'block text-sm font-medium text-white/50 mb-2';
+const POPUP_INPUT = 'w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50';
+const POPUP_BTN = 'flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+const POPUP_BTN_CANCEL = 'flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 transition-colors';
+const POPUP_BTN_DANGER = 'flex-1 px-6 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold transition-colors';
+const openPopups = [];
+function Popup({ title, onClose, className = 'max-w-md max-h-[90vh] overflow-y-auto', children }) {
+const closeRef = React.useRef(onClose);
+closeRef.current = onClose;
+const titleId = React.useId();
+// Only a click that starts and ends on the backdrop closes, so dragging out of a text box doesn't
+const pressedBackdrop = React.useRef(false);
+React.useEffect(() => {
+const me = {};
+openPopups.push(me);
+const onKey = (e) => {
+if (e.key !== 'Escape' || openPopups[openPopups.length - 1] !== me) return;
+e.preventDefault();
+e.stopPropagation();
+closeRef.current();
+};
+window.addEventListener('keydown', onKey, true);
+return () => {
+window.removeEventListener('keydown', onKey, true);
+openPopups.splice(openPopups.indexOf(me), 1);
+};
+}, []);
+return (
+<div
+className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+onMouseDown={e => { pressedBackdrop.current = e.target === e.currentTarget; }}
+onClick={e => { if (pressedBackdrop.current && e.target === e.currentTarget) closeRef.current(); pressedBackdrop.current = false; }}
+>
+<div role="dialog" aria-modal="true" aria-labelledby={titleId} className={`bg-white/10 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 w-full border border-white/20 shadow-2xl ${className}`}>
+<div className="flex items-center justify-between gap-4 mb-6 flex-shrink-0">
+<h3 id={titleId} className="text-2xl font-bold text-white">{title}</h3>
+<button type="button" onClick={() => closeRef.current()} aria-label="Close" className="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
+<svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+</button>
+</div>
+{children}
+</div>
+</div>
+);
+}
+// ── end shared popup ─────────────────────────────────────────────────────────
 // ── Shared keyboard shortcuts ── the same in ranker.html, topsters.html and tierlist.html; keep the copies identical ──
 // The usual keys for the usual jobs, so nothing here fights the browser: Ctrl, or ⌘ on a Mac (Ctrl works there too).
 // Undo is Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z (⇧⌘Z on a Mac, where ⌘Y is the browser's history) and Ctrl+S saves
@@ -1220,15 +1272,13 @@ onClose();
 };
 
 return (
-<div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-<div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-md w-full border border-white/20 shadow-2xl">
-<h3 className="text-2xl font-bold text-white mb-4">{title}</h3>
-{message && <p className="text-gray-300 mb-6">{message}</p>}
+<Popup title={title} onClose={onClose}>
+{message && <p className={`${POPUP_TEXT} mb-6`}>{message}</p>}
 {fields ? (
 <form onSubmit={handleSubmit} className="space-y-4">
 {fields.map(field => (
 <div key={field.name}>
-<label className="block text-sm font-medium text-white/50 mb-2">
+<label className={POPUP_LABEL}>
 {field.label}
 </label>
 <input
@@ -1236,58 +1286,35 @@ type="text"
 value={values[field.name] || ''}
 onChange={(e) => setValues(v => ({ ...v, [field.name]: e.target.value }))}
 placeholder={field.placeholder}
-className="w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
+className={POPUP_INPUT}
 required={field.required}
 />
 </div>
 ))}
 <div className="flex gap-3 pt-4">
-<button
-type="button"
-onClick={onClose}
-className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20"
->
-Cancel
-</button>
-<button
-type="submit"
-className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold"
->
-Confirm
-</button>
+<button type="button" onClick={onClose} className={POPUP_BTN_CANCEL}>Cancel</button>
+<button type="submit" className={POPUP_BTN}>Confirm</button>
 </div>
 </form>
 ) : alertOnly ? (
-<div className="flex gap-3 pt-4">
-<button
-onClick={onClose}
-autoFocus
-className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold"
->
-OK
-</button>
+<div className="flex gap-3">
+<button onClick={onClose} autoFocus className={POPUP_BTN}>OK</button>
 </div>
 ) : (
-<div className="flex gap-3 pt-4">
-<button
-onClick={onClose}
-className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20"
->
-Cancel
-</button>
+<div className="flex gap-3">
+<button onClick={onClose} className={POPUP_BTN_CANCEL}>Cancel</button>
 <button
 onClick={() => {
 onSubmit();
 onClose();
 }}
-className="flex-1 px-6 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold"
+className={POPUP_BTN_DANGER}
 >
 {confirmLabel || 'Confirm'}
 </button>
 </div>
 )}
-</div>
-</div>
+</Popup>
 );
 }
 
@@ -1382,15 +1409,8 @@ const evenSplit = () => setCounts(splitIntoTiers(TIERS.map(() => 1), total));
 const pct = (c) => (total ? Math.round((c / total) * 100) : 0);
 
 return (
-<div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-<div className="bg-neutral-900/95 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-white/20 shadow-2xl max-h-[90vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="tierExportTitle">
-<div className="flex items-center justify-between mb-4">
-<h3 id="tierExportTitle" className="text-2xl font-bold text-white">Send to Tier List</h3>
-<button onClick={onClose} aria-label="Close" className="p-2 hover:bg-white/10 rounded-lg">
-<X className="w-6 h-6 text-white" />
-</button>
-</div>
-<p className="text-gray-300 text-sm mb-5">
+<Popup title="Send to Tier List" onClose={onClose} className="max-w-lg max-h-[90vh] overflow-y-auto">
+<p className={`${POPUP_TEXT} text-sm mb-5`}>
 Choose how many songs go in each tier. Your top songs fill S, the next ones A, and so on. Moving one slider shares the difference among the others.
 </p>
 
@@ -1449,22 +1469,10 @@ Opens as a new song list in Tier List. Your other lists stay as they are.
 </p>
 
 <div className="flex gap-3">
-<button
-onClick={onClose}
-className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20"
->
-Cancel
-</button>
-<button
-onClick={() => onExport(counts)}
-disabled={total === 0}
-className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 rounded-xl font-semibold"
->
-Open Tier List
-</button>
+<button onClick={onClose} className={POPUP_BTN_CANCEL}>Cancel</button>
+<button onClick={() => onExport(counts)} disabled={total === 0} className={POPUP_BTN}>Open Tier List</button>
 </div>
-</div>
-</div>
+</Popup>
 );
 }
 
@@ -4001,15 +4009,8 @@ View Current Rankings
 )}
 
 {showProgress && state.stage === 'sorting' && (
-<div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-<div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-2xl w-full border border-white/20 shadow-2xl max-h-[80vh] overflow-hidden flex flex-col">
-<div className="flex items-center justify-between mb-6">
-<h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">In progress</h3>
-<button onClick={() => setShowProgress(false)} className="p-2 hover:bg-white/10 rounded-lg">
-<X className="w-6 h-6 text-white" />
-</button>
-</div>
-<p className="text-gray-300 mb-4">
+<Popup title="In Progress" onClose={() => setShowProgress(false)} className="max-w-2xl max-h-[80vh] overflow-hidden flex flex-col">
+<p className={`${POPUP_TEXT} mb-4`}>
 This is your ranking so far. Keep picking to finish it.
 {(() => { const waiting = sorting.pending.length + (sorting.current != null ? 1 : 0); return waiting > 0 ? ` ${waiting} song${waiting !== 1 ? 's' : ''} still to be placed.` : ''; })()}
 </p>
@@ -4026,14 +4027,8 @@ className="bg-white/10 rounded-lg p-4 flex items-center gap-4 border border-whit
 </div>
 ))}
 </div>
-<button
-onClick={() => setShowProgress(false)}
-className="mt-6 w-full px-6 py-3 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold"
->
-Continue Ranking
-</button>
-</div>
-</div>
+<button onClick={() => setShowProgress(false)} className={`${POPUP_BTN} flex-none w-full mt-6`}>Continue Ranking</button>
+</Popup>
 )}
 
 {state.stage === 'results' && (
@@ -4193,20 +4188,8 @@ Add Another Album
 </div>
 
 {showUrlImport && (
-<div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-<div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-md w-full border border-white/20 shadow-2xl">
-<div className="flex items-center justify-between mb-6">
-<h3 className="text-2xl font-bold text-white">Import from Bandcamp</h3>
-<button
-onClick={closeUrlImport}
-aria-label="Close"
-className="p-2 hover:bg-white/10 rounded-lg"
->
-<X className="w-6 h-6 text-white" />
-</button>
-</div>
-
-<p className="text-gray-300 mb-4">
+<Popup title="Import from Bandcamp" onClose={closeUrlImport}>
+<p className={`${POPUP_TEXT} mb-4`}>
 Paste a Bandcamp artist or album link to rank music that isn't on Apple Music. Other services can't be imported; search for those artists and albums instead.
 </p>
 
@@ -4217,7 +4200,7 @@ onChange={(e) => setUrlInput(e.target.value)}
 onKeyPress={(e) => e.key === 'Enter' && !urlImportBusy && handleUrlImport()}
 disabled={urlImportBusy}
 placeholder="https://artist.bandcamp.com/album/..."
-className="w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50 mb-4"
+className={`${POPUP_INPUT} mb-4`}
 />
 
 {search.error && (
@@ -4227,22 +4210,12 @@ className="w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-w
 )}
 
 <div className="flex gap-3">
-<button
-onClick={closeUrlImport}
-className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20"
->
-Cancel
-</button>
-<button
-onClick={handleUrlImport}
-disabled={urlImportBusy}
-className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-2"
->
+<button onClick={closeUrlImport} className={POPUP_BTN_CANCEL}>Cancel</button>
+<button onClick={handleUrlImport} disabled={urlImportBusy} className={`${POPUP_BTN} flex items-center justify-center gap-2`}>
 {urlImportBusy ? <><Loader2 className="w-5 h-5" />Importing…</> : 'Import'}
 </button>
 </div>
-</div>
-</div>
+</Popup>
 )}
 
 {showTierlistExport && (
@@ -4354,18 +4327,16 @@ ReactDOM.render(<RankerMode />, document.getElementById('root'));
 </script>
 
 <!-- Help Modal -->
-<div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
-style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);"
-onclick="if(event.target===this){this.classList.add('hidden');document.body.style.overflow='auto';}">
+<div id="helpModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+onmousedown="this._pressed = event.target === this"
+onclick="if(event.target===this&&this._pressed){this.classList.add('hidden');document.body.style.overflow='auto';}this._pressed=false;">
 <div class="w-full max-w-2xl" onclick="event.stopPropagation()">
-<div class="rounded-3xl p-6 shadow-2xl"
-style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(40px);">
-<div class="flex items-center justify-between mb-4">
+<div class="bg-white/10 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 border border-white/20 shadow-2xl" role="dialog" aria-modal="true" aria-label="Help">
+<div class="flex items-center justify-between gap-4 mb-6">
 <h3 class="text-2xl font-bold text-white">Help</h3>
 <button aria-label="Close help"
 onclick="document.getElementById('helpModal').classList.add('hidden');document.body.style.overflow='auto';"
-class="w-10 h-10 flex items-center justify-center rounded-full transition-all flex-shrink-0"
-style="background: rgba(255,255,255,0.1);">
+class="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
 <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
 </svg>
