@@ -465,7 +465,7 @@
                             class="block h-full bg-white/5 hover:bg-white/10 backdrop-blur-2xl rounded-3xl p-5 sm:p-12 shadow-2xl border border-white/10 hover:border-white/25 transition duration-200 ease-out hover:-translate-y-1"
                             data-color1="#ff8800" data-color2="#ffcc00">
                             <div class="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 pr-8 sm:pr-0 sm:flex sm:flex-col sm:gap-6 h-full">
-                                <svg class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
+                                <svg aria-hidden="true" class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
                                     stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                         d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -489,7 +489,7 @@
                             class="block h-full bg-white/5 hover:bg-white/10 backdrop-blur-2xl rounded-3xl p-5 sm:p-12 shadow-2xl border border-white/10 hover:border-white/25 transition duration-200 ease-out hover:-translate-y-1"
                             data-color1="#00d4ff" data-color2="#0066ff">
                             <div class="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 pr-8 sm:pr-0 sm:flex sm:flex-col sm:gap-6 h-full">
-                                <svg class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
+                                <svg aria-hidden="true" class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
                                     stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                         d="M7 3l-4 4m4-4l4 4M7 3v18" />
@@ -514,7 +514,7 @@
                             class="block h-full bg-white/5 hover:bg-white/10 backdrop-blur-2xl rounded-3xl p-5 sm:p-12 shadow-2xl border border-white/10 hover:border-white/25 transition duration-200 ease-out hover:-translate-y-1"
                             data-color1="#00ff88" data-color2="#00cc88">
                             <div class="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 pr-8 sm:pr-0 sm:flex sm:flex-col sm:gap-6 h-full">
-                                <svg class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
+                                <svg aria-hidden="true" class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
                                     stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
                                     <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
                                     <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
@@ -539,15 +539,18 @@
                             class="block h-full bg-white/5 hover:bg-white/10 backdrop-blur-2xl rounded-3xl p-5 sm:p-12 shadow-2xl border border-white/10 hover:border-white/25 transition duration-200 ease-out hover:-translate-y-1"
                             data-color1="#ff3333" data-color2="#00ff00">
                             <div class="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-1 pr-8 sm:pr-0 sm:flex sm:flex-col sm:gap-6 h-full">
-                                <svg class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
+                                <svg aria-hidden="true" class="w-12 h-12 sm:w-24 sm:h-24 text-white row-span-2 flex-shrink-0" fill="none"
                                     stroke="currentColor" viewBox="0 0 24 24">
                                     <rect x="2" y="2" width="20" height="20" rx="2" stroke-width="1.5"/>
                                     <line x1="8" y1="2" x2="8" y2="22" stroke-width="1.5"/>
                                     <line x1="2" y1="9" x2="22" y2="9" stroke-width="1.5"/>
                                     <line x1="2" y1="16" x2="22" y2="16" stroke-width="1.5"/>
-                                    <text x="5" y="5.5" text-anchor="middle" dominant-baseline="central" font-size="3.8" font-weight="700" fill="currentColor" stroke="none" font-family="sans-serif">S</text>
-                                    <text x="5" y="12.5" text-anchor="middle" dominant-baseline="central" font-size="3.8" font-weight="700" fill="currentColor" stroke="none" font-family="sans-serif">A</text>
-                                    <text x="5" y="19" text-anchor="middle" dominant-baseline="central" font-size="3.8" font-weight="700" fill="currentColor" stroke="none" font-family="sans-serif">B</text>
+                                    <!-- S, A and B drawn as lines rather than text, so the card's text reads just "Tier List" -->
+                                    <g stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M6.1 4.3C5.7 3.8 3.9 3.7 3.9 4.7C3.9 5.6 6.1 5.3 6.1 6.4C6.1 7.4 4.3 7.4 3.9 6.8"/>
+                                        <path d="M3.7 14.2L5 10.8L6.3 14.2M4.2 13.1H5.8"/>
+                                        <path d="M4 17.3V20.7H5.3C6.5 20.7 6.5 19 5.3 19H4M4 17.3H5.1C6.1 17.3 6.1 19 5.1 19"/>
+                                    </g>
                                 </svg>
                                 <h2 class="text-xl sm:text-3xl font-bold text-white">Tier List</h2>
                                 <p class="text-gray-300 text-sm sm:text-lg sm:text-center flex-1">Rank albums or songs in tier format</p>
@@ -571,7 +574,7 @@
         onclick="closeHelp()">
         <div class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-full max-w-2xl mx-4 modal-content"
             onclick="event.stopPropagation()">
-            <div class="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 shadow-2xl border border-white/20">
+            <div class="bg-zinc-900 rounded-3xl p-8 shadow-2xl border border-white/15">
                 <div class="flex items-center justify-between mb-6">
                     <h3 id="helpTitle" class="text-3xl font-bold text-white"></h3>
                     <button onclick="closeHelp()"
@@ -758,7 +761,7 @@
                                 <li><strong>Rank Artist:</strong> pick an artist, select which albums to include, and rank their whole catalogue</li>
                                 <li><strong>Rank Album:</strong> rank all tracks from one specific album</li>
                                 <li><strong>Preview:</strong> hit the play button to hear a 30-second clip (requires Apple Music availability)</li>
-                                <li><strong>Undo:</strong> changed your mind? Undo your last pick</li>
+                                <li><strong>Undo:</strong> changed your mind? Undo your last pick, even from the finished list</li>
                                 <li><strong>Skip:</strong> genuinely can't choose? Skip it and it compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two count as a tie</li>
                                 <li><strong>Right-click a song card:</strong> instantly move a song to the top or bottom if you're certain about it</li>
                             </ul>
@@ -801,7 +804,7 @@
                         <div>
                             <h4 class="text-base font-semibold text-white uppercase tracking-wide mb-2">Using This Tool</h4>
                             <ul class="space-y-2 text-gray-300">
-                                <li><strong>Search albums:</strong> search by album name or browse by artist. Pulls from iTunes</li>
+                                <li><strong>Search albums:</strong> search by album name or browse by artist. Pulls from Deezer, with Apple Music filling any gaps</li>
                                 <li><strong>Drag & drop:</strong> drag a search result onto the slot you want, and drag albums around the grid to rearrange them. Drag one onto another to swap them</li>
                                 <li><strong>Right-click an album:</strong> rename or remove it from the grid</li>
                                 <li><strong>Multiple charts:</strong> create and switch between multiple saved charts</li>

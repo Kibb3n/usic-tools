@@ -146,6 +146,8 @@ animation: slideOut 0.3s ease-out;
 @media (hover: hover) and (pointer: fine) {
 .pick-card:hover { transform: scale(1.05); }
 }
+/* Album picker tiles (the same in Ranker and Guesser): one cover size, as many columns as fit, never fewer than two */
+.album-picker-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, calc(50% - 0.375rem)), 1fr)); }
 </style>
     <script>
         // Missing album art: swap the browser's broken-image icon for a quiet placeholder.
@@ -176,7 +178,16 @@ const { useState, useEffect, useRef, useCallback } = React;
 
 // Local storage utilities
 const AUTOSAVE_KEY = 'ranker_autosaves';
-const MAX_AUTOSAVES = 5;
+const MAX_AUTOSAVES = 20;
+// The home screen lists this many saved rankings before "Show all"
+const AUTOSAVES_SHOWN = 5;
+// Undo steps kept with a save, so Undo still works after a reload (the full history would be too big to store)
+const SAVED_UNDO_STEPS = 30;
+// Picks closer together than this count as one (a double-click or a double-tap of a key)
+const PICK_COOLDOWN_MS = 300;
+// Every ranking gets its own save. (Saves used to be named after the artist, so a second ranking of the same
+// artist replaced the first.)
+const newSessionId = () => 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 const loadAutoSaves = () => {
 try {
@@ -203,10 +214,13 @@ const isDeezerUrl = (url) => {
 return url.includes('deezer.com');
 };
 
+// Saves one ranking, replacing only its own earlier save. Past MAX_AUTOSAVES, or when the browser runs out of
+// room, the save touched longest ago goes. Returns the saves removed that way (usually none), or null when
+// nothing could be saved.
 const saveAutoSave = (data) => {
 try {
 const autosaves = loadAutoSaves();
-const sessionId = data.sessionId || data.state?.selectedArtist?.artistId || data.state?.selectedArtist?.collectionId || Date.now();
+const sessionId = data.sessionId || newSessionId();
 const newSave = {
 ...data,
 sessionId,
@@ -215,17 +229,34 @@ id: sessionId
 };
 
 // Upsert: replace existing entry with same sessionId, otherwise prepend
-const existingIdx = autosaves.findIndex(s => s.sessionId === sessionId || s.id === sessionId);
+const list = [...autosaves];
+const existingIdx = list.findIndex(s => s.sessionId === sessionId || s.id === sessionId);
 if (existingIdx !== -1) {
-autosaves[existingIdx] = newSave;
+list[existingIdx] = newSave;
 } else {
-autosaves.unshift(newSave);
+list.unshift(newSave);
 }
-const trimmed = autosaves.slice(0, MAX_AUTOSAVES);
-
-localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(trimmed));
+const removed = [];
+const dropOldest = () => {
+let idx = -1;
+list.forEach((s, i) => { if (s.id !== sessionId && (idx === -1 || (s.timestamp || 0) < (list[idx].timestamp || 0))) idx = i; });
+if (idx === -1) return false;
+removed.push(list[idx]);
+list.splice(idx, 1);
+return true;
+};
+while (list.length > MAX_AUTOSAVES) dropOldest();
+for (;;) {
+try {
+localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(list));
+return removed;
+} catch (e) {
+if (!dropOldest()) throw e;
+}
+}
 } catch (e) {
 console.error('Failed to autosave:', e);
+return null;
 }
 };
 
@@ -300,6 +331,15 @@ const ArrowRight = ({ className }) => (
 );
 
 // The tick on a selected album tile
+// Picture beside a search result: the artist's top album cover, or the album's own
+const ArtistThumb = ({ url }) => url
+? <img src={url} alt="" loading="lazy" className="w-12 h-12 rounded-lg object-cover flex-shrink-0" />
+: <div className="w-12 h-12 rounded-lg bg-white/10 flex-shrink-0" aria-hidden="true" />;
+
+// A year box keeps digits only, at most four. (A length limit on the box itself cut pasted text before the
+// letters came out, so "abc99999" left just "9".)
+const yearInput = (value) => String(value || '').replace(/\D/g, '').slice(0, 4);
+
 const SelectedTick = () => (
 <span className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-white text-black flex items-center justify-center shadow-lg" aria-hidden="true">
 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>
@@ -428,6 +468,12 @@ const Check = ({ className }) => (
 const ChevronDown = ({ className }) => (
 <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+</svg>
+);
+
+const Plus = ({ className }) => (
+<svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
 </svg>
 );
 
@@ -654,7 +700,9 @@ return title;
 const MIN_ALBUM_TRACKS = 6;
 const catNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’‘`]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy|soundtrack|motion picture|original score)\b/i;
-const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|mix|remix|instrumental|a ?cappella|acapella|demo|acoustic|explicit|clean|feat|ft|featuring|session|take)\b/i;
+// Words that mark a version of a song rather than a song: "(Remixed by Avicii)", "(Kontrol Mixx)", "(Raw Dub)",
+// "(Romanthony's Unplugged)", "(Drumless Edition)", "(Studio Outtakes)"...
+const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|edition|mixx?|remix(es|ed)?|rmx|dub|instrumental|a ?cappella|acc?apella|demo|acoustic|unplugged|extended|drumless|outtakes?|unfinished|explicit|clean|feat|ft|featuring|session|take)\b/i;
 const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album|reconfigured|reworked|reimagined)\b/i;
 // Live recordings ("I Might Be Wrong (Live)", "Live at Wembley", "Alive 2007") but not "Live Through This"
 const LIVE_RELEASE = /\blive (at|from|in|on|recordings?|sessions?|tour)\b|[(\[][^)\]]*\blive\b[^)\]]*[)\]]|\s?[-–—:]\s.*\blive\b|\bunplugged\b|\bin concert\b|\balive (19|20)\d\d\b|\bsessions\b/i;
@@ -710,7 +758,11 @@ const sortReleases = (albums) => {
     return [...albums].sort((a, b) => order[releaseKind(a)] - order[releaseKind(b)] || new Date(b.releaseDate || 0) - new Date(a.releaseDate || 0));
 };
 // The same song whatever the version: "Airbag (Remastered)", "Airbag" and "Airbag - Live" share a key
-const songKey = (name) => catNorm(stripVersionTags(name, VERSION_WORDS)) || catNorm(name);
+// A leading "The" and the dot in "83.7" don't count ("Brainwasher" is "The Brainwasher", "WDPK 83.7 FM" is "Wdpk 837 FM")
+const songKey = (name) => {
+const tidy = (s) => s.replace(/^the /, '').replace(/(\d) (?=\d)/g, '$1');
+return tidy(catNorm(stripVersionTags(name, VERSION_WORDS))) || catNorm(name);
+};
 // Which of two versions of a song to keep: the plain title, then the original (earliest) release.
 // Apple gives a song on a soundtrack or best-of the original song's date, so when the dates match,
 // the copy on the earliest album wins (Back In Black's own album, not the Iron Man 2 soundtrack).
@@ -967,7 +1019,7 @@ return advanceSort(next);
 // one that reuses its answers. Returns the sort ready for its next question.
 const restoreSort = (saved, songCount, excluded) => {
 const sets = {
-history: [],
+history: saved.algo === SORT_ALGO && Array.isArray(saved.history) ? saved.history : [],
 skippedPairs: new Set(saved.skippedPairs || []),
 notificationShownFor: new Set(saved.notificationShownFor || []),
 pinnedTop: new Set(saved.pinnedTop || []),
@@ -985,10 +1037,10 @@ pending: order.filter(i => i < songCount && !excluded.has(i) && !sets.pinnedTop.
 });
 };
 
-// A saved sort as plain JSON (sets as arrays, no undo history)
+// A saved sort as plain JSON (sets as arrays), with its last few undo steps
 const serializeSort = (s) => ({
 ...s,
-history: [],
+history: (s.history || []).slice(-SAVED_UNDO_STEPS),
 skippedPairs: Array.from(s.skippedPairs),
 notificationShownFor: Array.from(s.notificationShownFor),
 pinnedTop: Array.from(s.pinnedTop),
@@ -1027,6 +1079,54 @@ transition: 'background 2s ease-in-out'
 </div>
 );
 }
+
+// ── Shared page header ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+// The logo, then on the right Back (when there's a step to go back to), the tool's own buttons and Help. The buttons stay together: beside the logo when they fit, on their own row below it when they don't.
+// Toolbar buttons all use TOOLBAR_BTN (icon and label; the label hides on phones) or TOOLBAR_ICON_BTN (icon only).
+const TOOLBAR_BTN = 'h-10 px-3 lg:px-4 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
+const TOOLBAR_ICON_BTN = 'h-10 w-10 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
+const openHelp = () => {
+const modal = document.getElementById('helpModal');
+if (!modal) return;
+modal.classList.remove('hidden');
+document.body.style.overflow = 'hidden';
+if (window.openHelpInit) window.openHelpInit('helpModal', 'helpSearch');
+};
+function ToolHeader({ onBack, children }) {
+// Stays at the top while scrolling when it's one row. When the buttons wrap onto more rows (phones, with a
+// lot of buttons) it scrolls away instead, so it doesn't take up a big part of a small screen.
+const headerRef = React.useRef(null);
+const [wrapped, setWrapped] = React.useState(false);
+React.useEffect(() => {
+const el = headerRef.current;
+if (!el || !window.ResizeObserver) return;
+const observer = new ResizeObserver(() => setWrapped(el.offsetHeight > 72));
+observer.observe(el);
+return () => observer.disconnect();
+}, []);
+return (
+    <header ref={headerRef} className={`${wrapped ? 'relative' : 'sticky'} top-0 z-30 bg-black/30 backdrop-blur-md border-b border-white/5`}>
+<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-h-[4rem] py-3 px-4 md:px-8">
+    <a href="/" className="flex-shrink-0 hover:opacity-80 transition-opacity">
+        <h1 className="text-2xl md:text-3xl font-bold text-white drop-shadow-lg whitespace-nowrap">µsic tools</h1>
+    </a>
+    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        {onBack && (
+            <button onClick={onBack} className={TOOLBAR_BTN} aria-label="Back">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                <span className="hidden sm:inline">Back</span>
+            </button>
+        )}
+        {children}
+        <button onClick={openHelp} className={TOOLBAR_ICON_BTN} aria-label="Help" title="Help">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+        </button>
+    </div>
+</div>
+    </header>
+);
+}
+// ── end shared page header ───────────────────────────────────────────────────
 
 // Notification Component
 function Notification({ message, type, songIdx, onClose, onMoveTop, onMoveBottom }) {
@@ -1240,84 +1340,61 @@ for (let k = 0; left > 0; k = (k + 1) % byRemainder.length, left--) counts[byRem
 return counts;
 };
 
+// Tier colours, the same as Tier List's defaults
+const TIER_COLORS = { S: '#ff7f7f', A: '#ffbf7f', B: '#ffdf7f', C: '#ffff7f', D: '#bfff7f', E: '#7fff7f', F: '#7fbfff' };
+
+// Everything here works in whole songs: each slider sets how many songs go in its tier, and the percentage shown
+// is that count out of the total, so the numbers always agree (2 of 10 songs is 20%, all 10 is 100%).
 function TierlistExportModal({ onClose, onExport, totalSongs }) {
-const TIERS = [
-{ name: 'S', color: '#ff7f7f' },
-{ name: 'A', color: '#ffbf7f' },
-{ name: 'B', color: '#ffdf7f' },
-{ name: 'C', color: '#ffff7f' },
-{ name: 'D', color: '#bfff7f' },
-{ name: 'E', color: '#7fff7f' },
-{ name: 'F', color: '#7fbfff' },
-];
+const TIERS = Object.entries(TIER_COLORS).map(([name, color]) => ({ name, color }));
+const total = Math.max(0, totalSongs || 0);
 
-// percentages[i] = fraction of songs in tier i (0–1), sums to 1
-const [percentages, setPercentages] = useState(() => TIERS.map(() => 1 / 7));
+const [counts, setCounts] = useState(() => splitIntoTiers(TIERS.map(() => 1), total));
 
-// When slider i is moved to newVal, redistribute the difference among the other tiers
-// proportionally to their current sizes, but never let any tier go below 0
-const handleSliderChange = (i, newVal) => {
-setPercentages(prev => {
-const clamped = Math.max(0.01, Math.min(0.99, newVal));
-const delta = clamped - prev[i];
-if (Math.abs(delta) < 1e-9) return prev;
-
-// The other tiers need to absorb -delta in total
-const others = prev.map((v, idx) => idx === i ? 0 : v);
-const othersTotal = others.reduce((a, b) => a + b, 0);
-
-if (othersTotal < 1e-9) return prev; // safety
-
-const next = prev.map((v, idx) => {
-if (idx === i) return clamped;
-// proportional reduction/increase
-const share = v / othersTotal;
-return Math.max(0, v - delta * share);
-});
-
-// Re-normalise to exactly 1 due to floating point drift
-const sum = next.reduce((a, b) => a + b, 0);
-return next.map(v => v / sum);
+// Moving one slider shares the songs it gives up, or takes, among the other tiers in proportion to their
+// sizes (evenly when they're all empty), in whole songs, so the total never changes
+const setTierCount = (i, raw) => {
+setCounts(prev => {
+const v = Math.max(0, Math.min(total, Math.round(raw)));
+if (v === prev[i]) return prev;
+const others = prev.map((c, j) => (j === i ? 0 : c));
+const weights = others.some(c => c > 0) ? others : prev.map((_, j) => (j === i ? 0 : 1));
+const shared = splitIntoTiers(weights, total - v);
+return shared.map((c, j) => (j === i ? v : c));
 });
 };
 
-const songCounts = splitIntoTiers(percentages, totalSongs);
-
-const handleExport = () => {
-// Re-normalise just in case
-const sum = percentages.reduce((a, b) => a + b, 0);
-onExport(percentages.map(p => p / sum));
-};
+const evenSplit = () => setCounts(splitIntoTiers(TIERS.map(() => 1), total));
+const pct = (c) => (total ? Math.round((c / total) * 100) : 0);
 
 return (
-<div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-<div className="bg-white/10 backdrop-blur-2xl rounded-3xl p-8 max-w-lg w-full border border-white/20 shadow-2xl">
+<div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+<div className="bg-neutral-900/95 backdrop-blur-2xl rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-white/20 shadow-2xl max-h-[90vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="tierExportTitle">
 <div className="flex items-center justify-between mb-4">
-<h3 className="text-2xl font-bold text-white">Send to Tier List</h3>
-<button onClick={onClose} className="p-2 hover:bg-white/10 rounded-lg">
+<h3 id="tierExportTitle" className="text-2xl font-bold text-white">Send to Tier List</h3>
+<button onClick={onClose} aria-label="Close" className="p-2 hover:bg-white/10 rounded-lg">
 <X className="w-6 h-6 text-white" />
 </button>
 </div>
 <p className="text-gray-300 text-sm mb-5">
-Adjust how many songs go into each tier. Dragging one slider automatically redistributes the rest.
+Choose how many songs go in each tier. Your top songs fill S, the next ones A, and so on. Moving one slider shares the difference among the others.
 </p>
 
-{/* Stacked bar preview */}
-<div className="flex rounded-xl overflow-hidden h-8 mb-6 border border-white/10">
-{TIERS.map((tier, i) => (
+{/* Bar preview: one block per tier with songs in it, sized by its songs */}
+<div className="flex rounded-xl overflow-hidden h-8 mb-6 border border-white/10 bg-white/5">
+{TIERS.map((tier, i) => counts[i] > 0 && (
 <div
 key={tier.name}
 className="flex items-center justify-center text-xs font-bold text-black transition-all duration-150 overflow-hidden"
-style={{ width: `${percentages[i] * 100}%`, background: tier.color, minWidth: percentages[i] > 0.03 ? undefined : 0 }}
-title={`${tier.name}: ${songCounts[i]} songs`}
+style={{ width: `${(counts[i] / (total || 1)) * 100}%`, background: tier.color }}
+title={`${tier.name}: ${counts[i]} song${counts[i] !== 1 ? 's' : ''}`}
 >
-{percentages[i] > 0.06 ? tier.name : ''}
+{counts[i] / (total || 1) > 0.06 ? tier.name : ''}
 </div>
 ))}
 </div>
 
-{/* Individual tier sliders */}
-<div className="space-y-3 mb-6">
+<div className="space-y-3 mb-4">
 {TIERS.map((tier, i) => (
 <div key={tier.name} className="flex items-center gap-3">
 <div
@@ -1326,31 +1403,35 @@ style={{ background: tier.color }}
 >
 {tier.name}
 </div>
-<div className="flex-1 relative">
 <input
 type="range"
-min={1}
-max={99}
+min={0}
+max={total}
 step={1}
-value={Math.round(percentages[i] * 100)}
-onChange={e => handleSliderChange(i, parseInt(e.target.value) / 100)}
-className="w-full h-2 rounded-full appearance-none cursor-pointer"
+value={counts[i]}
+onChange={e => setTierCount(i, parseInt(e.target.value, 10))}
+aria-label={`Songs in tier ${tier.name}`}
+aria-valuetext={`${counts[i]} song${counts[i] !== 1 ? 's' : ''}, ${pct(counts[i])}%`}
+className="flex-1 h-2 rounded-full appearance-none cursor-pointer"
 style={{
-background: `linear-gradient(to right, ${tier.color} 0%, ${tier.color} ${Math.round(percentages[i] * 100)}%, rgba(255,255,255,0.15) ${Math.round(percentages[i] * 100)}%, rgba(255,255,255,0.15) 100%)`,
+background: `linear-gradient(to right, ${tier.color} 0%, ${tier.color} ${total ? (counts[i] / total) * 100 : 0}%, rgba(255,255,255,0.15) ${total ? (counts[i] / total) * 100 : 0}%, rgba(255,255,255,0.15) 100%)`,
 accentColor: tier.color,
 }}
 />
-</div>
-<div className="text-right flex-shrink-0 w-20">
-<span className="text-white font-semibold text-sm">{Math.round(percentages[i] * 100)}%</span>
-<span className="text-gray-400 text-xs ml-1">({songCounts[i]})</span>
+<div className="text-right flex-shrink-0 w-24 tabular-nums">
+<span className="text-white font-semibold text-sm">{counts[i]} song{counts[i] !== 1 ? 's' : ''}</span>
+<span className="text-gray-400 text-xs ml-1">{pct(counts[i])}%</span>
 </div>
 </div>
 ))}
 </div>
 
-<p className="text-gray-500 text-xs mb-5 text-center">
-Your existing tier lists will be preserved. Opens in a new tab in songs mode.
+<div className="flex justify-end mb-5">
+<button onClick={evenSplit} className="text-sm text-white/60 hover:text-white transition-colors">Split evenly</button>
+</div>
+
+<p className="text-gray-400 text-xs mb-5 text-center">
+Opens as a new song list in Tier List. Your other lists stay as they are.
 </p>
 
 <div className="flex gap-3">
@@ -1361,9 +1442,9 @@ className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl 
 Cancel
 </button>
 <button
-onClick={handleExport}
-className="flex-1 px-6 py-3 text-white rounded-xl font-semibold"
-style={{ background: 'linear-gradient(135deg, #ff7f7f, #7fbfff)' }}
+onClick={() => onExport(counts)}
+disabled={total === 0}
+className="flex-1 px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 rounded-xl font-semibold"
 >
 Open Tier List
 </button>
@@ -1414,16 +1495,24 @@ const [autoSaves, setAutoSaves] = useState([]);
 const [showProgress, setShowProgress] = useState(false);
 const [showTierlistExport, setShowTierlistExport] = useState(false);
 const [viewMode, setViewMode] = useState('grid');
+// How many albums the ranked songs come from. Apple gives each track its own cover address, so counting
+// addresses would make one album look like many; the grid only helps when the covers differ.
+const resultAlbumCount = React.useMemo(() => {
+const songs = Array.isArray(state.songData) ? state.songData : [];
+return new Set(songs.filter(Boolean).map(song => song.albumName || song.collectionName || song.artwork || '')).size;
+}, [state.songData]);
 useEffect(() => {
 if (state.stage !== 'results') return;
-const covers = new Set((Array.isArray(state.songData) ? state.songData : []).map(song => song && song.artwork).filter(Boolean));
-setViewMode(covers.size <= 1 ? 'list' : 'grid');
-}, [state.stage]);
+setViewMode(resultAlbumCount <= 1 ? 'list' : 'grid');
+}, [state.stage, resultAlbumCount]);
 const [showUrlImport, setShowUrlImport] = useState(false);
 const [urlImportBusy, setUrlImportBusy] = useState(false);
 const [urlInput, setUrlInput] = useState('');
 const [autoSaveStatus, setAutoSaveStatus] = useState('idle');
 const [autoSaveCollapsed, setAutoSaveCollapsed] = useState(false);
+const [showAllSaves, setShowAllSaves] = useState(false);
+// Saved rankings, the one touched most recently first
+const sortedAutoSaves = React.useMemo(() => [...autoSaves].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)), [autoSaves]);
 const [rankingTabs, setRankingTabs] = useState([]);
 const [activeTabId, setActiveTabId] = useState(null);
 const [showAlbumSearch, setShowAlbumSearch] = useState(true);
@@ -1560,6 +1649,44 @@ useEffect(() => {
 setAutoSaves(loadAutoSaves());
 }, []);
 
+// A message about saving (an old save removed to make room, or no room at all), shown until dismissed
+const [saveNotice, setSaveNotice] = useState(null);
+const outOfRoomShownRef = useRef(false);
+
+// Writes the ranking on screen to its own save. Each new ranking gets a new save (see beginSort), so finishing
+// one and starting another never replaces it.
+const persistRanking = () => {
+if (!sessionIdRef.current) sessionIdRef.current = newSessionId();
+const removed = saveAutoSave({
+sessionId: sessionIdRef.current,
+state: {
+...state,
+selectedAlbums: Array.from(state.selectedAlbums),
+excludedSongs: Array.from(state.excludedSongs)
+},
+sorting: serializeSort(sorting),
+search: { artistName: search.artistName, albumName: search.albumName, albumArtist: search.albumArtist, albumYear: search.albumYear }
+});
+setAutoSaves(loadAutoSaves());
+if (removed === null) {
+if (!outOfRoomShownRef.current) {
+outOfRoomShownRef.current = true;
+setSaveNotice("This browser has run out of storage space, so this ranking isn't being saved. Use Save Progress to keep a copy.");
+}
+} else if (removed.length) {
+const names = removed.map(r => `"${autoSaveTitle(r)}"`).join(', ');
+setSaveNotice(removed.length > 1
+? `Your oldest saved rankings, ${names}, were removed to make room.`
+: `Your oldest saved ranking, ${names}, was removed to make room.`);
+}
+};
+
+// Starts a new ranking of n songs, with a save of its own
+const beginSort = (songCount) => {
+sessionIdRef.current = newSessionId();
+setSorting(startSort(songCount));
+};
+
 
 useEffect(() => {
 if (state.stage === 'sorting' && state.songs.length > 0) {
@@ -1567,59 +1694,18 @@ if (autoSaveTimerRef.current) {
 clearInterval(autoSaveTimerRef.current);
 }
 
-// Assign a stable sessionId when ranking begins (once per session)
-if (!sessionIdRef.current) {
-sessionIdRef.current = state.selectedArtist?.artistId || state.selectedArtist?.collectionId || Date.now();
-}
-
-const doSave = () => {
-const dataToSave = {
-sessionId: sessionIdRef.current,
-state: {
-...state,
-selectedAlbums: Array.from(state.selectedAlbums),
-excludedSongs: Array.from(state.excludedSongs)
-},
-sorting: serializeSort(sorting),
-search: {
-artistName: search.artistName,
-albumName: search.albumName,
-albumArtist: search.albumArtist,
-albumYear: search.albumYear
-}
-};
-saveAutoSave(dataToSave);
-setAutoSaves(loadAutoSaves());
+// Save after every pick (and any other change), so reloading never loses progress
+persistRanking();
 setAutoSaveStatus('saved');
 if (autoSaveStatusTimerRef.current) clearTimeout(autoSaveStatusTimerRef.current);
 autoSaveStatusTimerRef.current = setTimeout(() => setAutoSaveStatus('idle'), 2500);
-};
-
-// Save after every pick (and any other change), so reloading never loses progress
-doSave();
 }
 }, [state, sorting, search]);
 
 // Auto-save when ranking completes (stage transitions to results)
 useEffect(() => {
 if (state.stage === 'results' && state.songs.length > 0 && sessionIdRef.current) {
-const dataToSave = {
-sessionId: sessionIdRef.current,
-state: {
-...state,
-selectedAlbums: Array.from(state.selectedAlbums),
-excludedSongs: Array.from(state.excludedSongs)
-},
-sorting: serializeSort(sorting),
-search: {
-artistName: search.artistName,
-albumName: search.albumName,
-albumArtist: search.albumArtist,
-albumYear: search.albumYear
-}
-};
-saveAutoSave(dataToSave);
-setAutoSaves(loadAutoSaves());
+persistRanking();
 setAutoSaveStatus('saved');
 if (autoSaveStatusTimerRef.current) clearTimeout(autoSaveStatusTimerRef.current);
 autoSaveStatusTimerRef.current = setTimeout(() => setAutoSaveStatus('idle'), 2500);
@@ -1851,7 +1937,7 @@ artist: albumArtist
 stage: 'sorting'
 }));
 
-setSorting(startSort(uniqueTracks.length));
+beginSort(uniqueTracks.length);
 };
 } catch (err) {
 console.error('Bandcamp error:', err);
@@ -2164,7 +2250,7 @@ else selectSingleAlbum({ ...rec.hit, type: 'album' });
 const startSingleAlbumRanking = () => {
 const { uniqueTracks } = state.pickedAlbum;
 setState(s => ({ ...s, stage: 'sorting', pickedAlbum: null }));
-setSorting(startSort(uniqueTracks.length));
+beginSort(uniqueTracks.length);
 };
 
 const startRankingFromAlbumTabs = async () => {
@@ -2180,7 +2266,7 @@ allUsedAlbums.push(...tab.usedAlbums);
 });
 const uniqueTracks = Array.from(seenSongs.values());
 setState(s => ({ ...s, songData: uniqueTracks, songs: uniqueTracks.map(t => t.name), usedAlbums: allUsedAlbums, selectedArtist: readyTabs[0].artist, stage: 'sorting' }));
-setSorting(startSort(uniqueTracks.length));
+beginSort(uniqueTracks.length);
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) { setSearch(s => ({ ...s, error: 'Could not start the ranking. Try again.', loadingSongs: false })); }
 };
@@ -2222,7 +2308,7 @@ allTracks.push(...tracks);
 }
 const uniqueTracks = await processTracksToUniqueSongs(allTracks);
 setState(s => ({ ...s, songData: uniqueTracks, songs: uniqueTracks.map(t => t.name), usedAlbums: albumsList, selectedArtist: validTabs[0].artist, stage: 'sorting' }));
-setSorting(startSort(uniqueTracks.length));
+beginSort(uniqueTracks.length);
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) { setSearch(s => ({ ...s, error: 'Could not load the songs. Try again in a moment.', loadingSongs: false })); }
 };
@@ -2288,7 +2374,7 @@ usedAlbums: albumsList,
 stage: 'sorting'
 }));
 
-setSorting(startSort(uniqueTracks.length));
+beginSort(uniqueTracks.length);
 
 setSearch(s => ({ ...s, loadingSongs: false }));
 } catch (err) {
@@ -2334,10 +2420,15 @@ setSorting(next);
 if (next.done) setState(st => ({ ...st, stage: 'results' }));
 };
 
-// The user picked a song (by its index in state.songs)
+// The user picked a song (by its index in state.songs). A pick straight after another (a double-click or a
+// double-tap of a key) is ignored, so one slip can't answer the next pair too.
+const lastPickRef = useRef(0);
 const handlePreference = (winnerIdx) => {
 const pair = sortPair(sorting);
 if (!pair || !pair.includes(winnerIdx)) return;
+const now = Date.now();
+if (now - lastPickRef.current < PICK_COOLDOWN_MS) return;
+lastPickRef.current = now;
 stopAudio();
 const next = answerSort(sorting, winnerIdx);
 applySort(next);
@@ -2345,10 +2436,13 @@ checkForNotification(next, winnerIdx, 'win');
 checkForNotification(next, pair[0] === winnerIdx ? pair[1] : pair[0], 'loss');
 };
 
+// Takes back the last pick. From the results it goes back to that pick, so a finished ranking can be undone too.
 const handleUndo = () => {
 stopAudio();
 if (sorting.history.length === 0) return;
-applySort(undoSort(sorting, state.excludedSongs));
+const next = undoSort(sorting, state.excludedSongs);
+setSorting(next);
+if (!next.done && state.stage !== 'sorting') setState(st => ({ ...st, stage: 'sorting' }));
 };
 
 const handleUnsure = () => {
@@ -2407,16 +2501,18 @@ markAsWorst(songIdx);
 // Each new screen opens at the top, so its header and progress bar are in view
 useEffect(() => { window.scrollTo(0, 0); }, [state.stage]);
 
-// Keyboard picks: ← or 1 for the left song, → or 2 for the right, Ctrl/⌘+Z to undo
+// Keyboard picks: ← or 1 for the left song, → or 2 for the right, Ctrl/⌘+Z to undo (on the results too).
+// Holding a key down doesn't repeat it, so a held arrow makes one pick, not a whole ranking.
 useEffect(() => {
-if (state.stage !== 'sorting') return;
+if (state.stage !== 'sorting' && state.stage !== 'results') return;
 const onKey = (e) => {
+if (e.repeat) return;
 const t = e.target;
 if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
 const help = document.getElementById('helpModal');
 if (showProgress || modalOpen || contextMenu || showUrlImport || showTierlistExport || (help && !help.classList.contains('hidden'))) return;
 if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); handleUndo(); return; }
-if (e.ctrlKey || e.metaKey || e.altKey) return;
+if (e.ctrlKey || e.metaKey || e.altKey || state.stage !== 'sorting') return;
 const pair = sortPair(sorting);
 if (!pair) return;
 if (e.key === 'ArrowLeft' || e.key === '1') { e.preventDefault(); handlePreference(pair[0]); }
@@ -2442,7 +2538,7 @@ nextSorting = {
 ...blankSorting(),
 ...saved.sorting,
 songCount,
-history: [],
+history: saved.sorting.algo === SORT_ALGO && Array.isArray(saved.sorting.history) ? saved.sorting.history : [],
 skippedPairs: new Set(saved.sorting.skippedPairs || []),
 notificationShownFor: new Set(saved.sorting.notificationShownFor || []),
 pinnedTop: new Set(saved.sorting.pinnedTop || []),
@@ -2931,18 +3027,8 @@ URL.revokeObjectURL(url);
 };
 
 const handleTryAnother = () => {
-// Save final results before resetting, using existing sessionId to overwrite
-const finalSave = {
-sessionId: sessionIdRef.current,
-state: {
-...state,
-selectedAlbums: Array.from(state.selectedAlbums),
-excludedSongs: Array.from(state.excludedSongs)
-},
-sorting: serializeSort(sorting),
-search: { artistName: search.artistName, albumName: search.albumName, albumArtist: search.albumArtist, albumYear: search.albumYear }
-};
-saveAutoSave(finalSave);
+// Save this ranking's final state to its own save before going home
+if (sessionIdRef.current) persistRanking();
 
 // Clear session ID so next ranking gets a fresh one
 sessionIdRef.current = null;
@@ -3001,18 +3087,18 @@ if (away && !marked) history.pushState({ usicStep: true }, '');
 else if (!away && marked) history.back();
 }, [state.stage, historyPops]);
 
-const exportToTierlist = (tierPercentages) => {
+// tierCounts: how many songs go in each tier, from the dialog (it works in whole songs)
+const exportToTierlist = (tierCounts) => {
 // Build ordered list of songs (excluding excluded)
 const filteredIndices = sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx));
 const total = filteredIndices.length;
 if (total === 0) return;
 
 const tierNames = ['S', 'A', 'B', 'C', 'D', 'E', 'F'];
-const tierColors = { S:'#ff7f7f', A:'#ffbf7f', B:'#ffdf7f', C:'#ffff7f', D:'#bfff7f', E:'#7fff7f', F:'#7fbfff' };
+const tierColors = { ...TIER_COLORS };
 
-// Same split as the preview in the dialog: the top songs fill S, the next ones A, and so on
-const pcts = tierPercentages || [1/7, 1/7, 1/7, 1/7, 1/7, 1/7, 1/7];
-const counts = splitIntoTiers(pcts, total);
+// Exactly the split shown in the dialog: the top songs fill S, the next ones A, and so on
+const counts = splitIntoTiers(tierCounts || [1, 1, 1, 1, 1, 1, 1], total);
 const boundaries = [];
 let cum = 0;
 for (let i = 0; i < 6; i++) { cum += counts[i]; boundaries.push(cum); }
@@ -3094,60 +3180,82 @@ const picksLeft = sortPicksLeft(sorting);
 const currentPair = sortPair(sorting);
 const itemsPerPage = 10;
 const paginatedSuggestions = search.suggestions.slice(search.page * itemsPerPage, (search.page + 1) * itemsPerPage);
+
+// Each listed artist's top album cover, one request per page of results (as in Guesser)
+const [artistArt, setArtistArt] = useState({});
+const artistArtAsked = useRef(new Set());
+const pageArtistIds = paginatedSuggestions.filter(a => a.type === 'artist' && a.artistId).map(a => a.artistId).join(',');
+useEffect(() => {
+const ids = pageArtistIds ? pageArtistIds.split(',').filter(id => !artistArtAsked.current.has(id)) : [];
+if (!ids.length) return;
+ids.forEach(id => artistArtAsked.current.add(id));
+jsonpRequest(`https://itunes.apple.com/lookup?id=${ids.join(',')}&entity=album&limit=1`).then(data => {
+const found = {};
+let artistId = null; // albums follow the artist they were looked up for
+for (const r of data.results || []) {
+if (r.wrapperType === 'artist') artistId = r.artistId;
+else if (r.wrapperType === 'collection' && artistId && r.artworkUrl100 && !found[artistId]) found[artistId] = r.artworkUrl100;
+}
+setArtistArt(prev => ({ ...prev, ...found }));
+}).catch(() => { });
+}, [pageArtistIds]);
+
+// New results start below the search box, often off screen on phones: bring them into view
+const resultsRef = useRef(null);
+useEffect(() => {
+const el = resultsRef.current;
+if (!el || !search.suggestions.length) return;
+const top = el.getBoundingClientRect().top;
+if (top > window.innerHeight * 0.55) window.scrollTo({ top: window.scrollY + top - 96, behavior: 'smooth' });
+}, [search.suggestions]);
 const suggestionLoadId = (item) => item.type === 'artist' ? 'artist:' + item.artistId : 'album:' + item.collectionId;
 const loadingCardShown = search.loadingSongs && paginatedSuggestions.some(item => suggestionLoadId(item) === search.loadingId);
 
 return (
-<div className="min-h-screen bg-black relative overflow-hidden">
+<div className="min-h-screen bg-black relative overflow-clip">
 <AnimatedBackground colors={bgColors} />
 
 <div className="relative z-10">
-<div className="flex justify-between items-center gap-3 pt-6 px-4 sm:pt-8 sm:px-8">
-<a href="/" className="text-center hover:opacity-80 transition-opacity">
-<h1 className="text-2xl sm:text-3xl font-bold text-white drop-shadow-lg whitespace-nowrap">µsic tools</h1>
-</a>
-
-<div className="flex gap-2 sm:gap-3">
+<ToolHeader onBack={state.stage !== 'selectMode' ? pageBack : null}>
 {state.stage === 'selectMode' && (
 <button
 onClick={() => setShowUrlImport(true)}
 title="Import from Bandcamp"
-className="px-3 sm:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2"
+aria-label="Import from Bandcamp"
+className={TOOLBAR_BTN}
 >
-<Link className="w-5 h-5" />
-<span className="sm:hidden">Bandcamp</span>
+<Link className="w-4 h-4" />
 <span className="hidden sm:inline">Import from Bandcamp</span>
 </button>
 )}
 {(state.stage === 'selectMode' || state.stage === 'sorting') && (
-<label className="px-3 sm:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 cursor-pointer" title="Load Save">
-<Download className="w-5 h-5" />
+<label className={`${TOOLBAR_BTN} cursor-pointer focus-within:ring-2 focus-within:ring-white/60`} title="Load Save">
+<Download className="w-4 h-4" />
 <span className="hidden sm:inline">Load Save</span>
 <input
 ref={state.stage === 'selectMode' ? fileInputRef : null}
 type="file"
 accept=".json"
+aria-label="Load Save"
 onChange={loadData}
-className="hidden"
+className="sr-only"
 />
 </label>
 )}
 {state.stage === 'sorting' && (
-<div className="flex items-center gap-2">
 <button
 onClick={saveData}
 title="Save Progress"
-className="px-3 sm:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2"
+aria-label="Save Progress"
+className={TOOLBAR_BTN}
 >
-<Save className="w-5 h-5" />
+<Save className="w-4 h-4" />
 <span className="hidden sm:inline">Save Progress</span>
 </button>
-</div>
 )}
-</div>
-</div>
+</ToolHeader>
 
-<div className={`p-8 max-w-4xl mx-auto ${state.stage === 'selectMode' && autoSaves.length === 0 && !rym ? 'min-h-[calc(100vh-80px)] flex flex-col justify-center' : ''}`}>
+<div className={`p-4 sm:p-8 max-w-4xl mx-auto ${state.stage === 'selectMode' && autoSaves.length === 0 && !rym ? 'min-h-[calc(100vh-80px)] flex flex-col justify-center' : ''}`}>
 {state.stage === 'selectMode' && (
 <>
 <div className="grid md:grid-cols-2 gap-6 mb-8">
@@ -3252,7 +3360,7 @@ style={{ transform: autoSaveCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
 </p>
 </div>
 <div className="space-y-3">
-{autoSaves.map(autosave => {
+{(showAllSaves ? sortedAutoSaves : sortedAutoSaves.slice(0, AUTOSAVES_SHOWN)).map(autosave => {
 const isCompleted = autosave.state.stage === 'results';
 return (
 <div key={autosave.id} className={`rounded-xl p-4 flex items-center gap-4 border ${isCompleted ? 'bg-white/5 border-white/10' : 'bg-white/10 border-white/20'}`}>
@@ -3293,6 +3401,14 @@ className="px-3 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 rounded-lg"
 );
 })}
 </div>
+{autoSaves.length > AUTOSAVES_SHOWN && (
+<button
+onClick={() => setShowAllSaves(v => !v)}
+className="w-full mt-3 py-2 text-sm text-white/60 hover:text-white transition-colors"
+>
+{showAllSaves ? 'Show fewer' : `Show all ${autoSaves.length}`}
+</button>
+)}
 </div>
 )}
 </div>
@@ -3445,97 +3561,84 @@ className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium te
 </div>
 )}
 
-<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-10 shadow-2xl border border-white/10">
-<div className="flex items-center gap-3 mb-6">
-<button onClick={backFromSearch} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors">
-<ArrowLeft className="w-6 h-6 text-white" />
-</button>
+<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-5 sm:p-8 shadow-2xl border border-white/10">
+<div className="mb-6">
 <h2 className="text-2xl font-bold text-white">
-Search for {state.mode === 'artist' ? 'an Artist' : 'an Album'}
+{state.mode === 'artist' ? 'Search for an Artist' : showAlbumSearch ? 'Search for an Album' : 'Ready to Rank'}
 </h2>
+{state.mode === 'album' && !showAlbumSearch && (
+<p className="text-gray-300 text-sm mt-1">Start ranking, or add more albums to rank together.</p>
+)}
 </div>
 
 {state.mode === 'artist' ? (
-<div>
-<label className="block text-sm font-medium text-white/50 mb-3">Artist name</label>
-<div className="flex gap-4">
+<div className="space-y-3">
+<label htmlFor="rankerArtistSearch" className="block text-xs font-semibold uppercase tracking-wider text-white/50">Artist name</label>
+<div className="flex gap-2 sm:gap-3">
 <input
+id="rankerArtistSearch"
 type="text"
 value={search.artistName}
 onChange={(e) => setSearch(s => ({ ...s, artistName: e.target.value }))}
-onKeyPress={(e) => e.key === 'Enter' && searchArtistOrAlbum()}
+onKeyDown={(e) => e.key === 'Enter' && searchArtistOrAlbum()}
 placeholder="The Beatles, Taylor Swift..."
-className="flex-1 px-6 py-4 bg-white/10 border border-white/20 rounded-xl text-white text-lg placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
+className="flex-1 min-w-0 px-4 sm:px-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50"
 disabled={search.loading}
 />
-<button onClick={searchArtistOrAlbum} disabled={search.loading} className="px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-3">
-{search.loading ? <Loader2 className="w-6 h-6" /> : <Search className="w-6 h-6" />}
+<button onClick={searchArtistOrAlbum} disabled={search.loading} className="flex-shrink-0 px-4 sm:px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center gap-2">
+{search.loading ? <Loader2 className="w-5 h-5" /> : <Search className="w-5 h-5" />}
 {search.loading ? 'Searching…' : 'Search'}
 </button>
 </div>
 </div>
-) : (
-<div className="space-y-4">
-{/* Queued albums list — shown when we have ready tabs and search is hidden */}
-{/* Search form — only shown when showAlbumSearch is true */}
-{showAlbumSearch ? (
-<>
-<div>
-<label className="block text-sm font-medium text-white/50 mb-3">Album name *</label>
-<input type="text" value={search.albumName} onChange={(e) => setSearch(s => ({ ...s, albumName: e.target.value }))} onKeyPress={(e) => e.key === 'Enter' && searchArtistOrAlbum()} placeholder="Abbey Road..." className="w-full px-6 py-4 bg-white/10 border border-white/20 rounded-xl text-white text-lg placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
+) : showAlbumSearch ? (
+/* The same three boxes as the album search in Topsters and Tier List */
+<div className="space-y-3">
+<label htmlFor="rankerAlbumSearch" className="block text-xs font-semibold uppercase tracking-wider text-white/50">Album</label>
+<input id="rankerAlbumSearch" type="text" value={search.albumName} onChange={(e) => setSearch(s => ({ ...s, albumName: e.target.value }))} onKeyDown={(e) => e.key === 'Enter' && searchArtistOrAlbum()} placeholder="Album name..." className="w-full px-4 sm:px-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
+<div className="flex gap-2 sm:gap-3">
+<input type="text" aria-label="Artist (optional)" value={search.albumArtist} onChange={(e) => setSearch(s => ({ ...s, albumArtist: e.target.value }))} onKeyDown={(e) => e.key === 'Enter' && searchArtistOrAlbum()} placeholder="Artist (optional)" className="flex-1 min-w-0 px-4 sm:px-5 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
+<input type="text" inputMode="numeric" aria-label="Year (optional)" value={search.albumYear} onChange={(e) => setSearch(s => ({ ...s, albumYear: yearInput(e.target.value) }))} onKeyDown={(e) => e.key === 'Enter' && searchArtistOrAlbum()} placeholder="Year" className="w-24 sm:w-28 flex-shrink-0 px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white text-base placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
 </div>
-<div>
-<label className="block text-sm font-medium text-white/50 mb-3">Artist (optional but recommended)</label>
-<input type="text" value={search.albumArtist} onChange={(e) => setSearch(s => ({ ...s, albumArtist: e.target.value }))} onKeyPress={(e) => e.key === 'Enter' && searchArtistOrAlbum()} placeholder="The Beatles..." className="w-full px-6 py-4 bg-white/10 border border-white/20 rounded-xl text-white text-lg placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
-</div>
-<div>
-<label className="block text-sm font-medium text-white/50 mb-3">Year (optional)</label>
-<input type="text" inputMode="numeric" maxLength={4} value={search.albumYear} onChange={(e) => setSearch(s => ({ ...s, albumYear: e.target.value.replace(/\D/g, '').slice(0, 4) }))} onKeyPress={(e) => e.key === 'Enter' && searchArtistOrAlbum()} placeholder="1969..." className="w-full px-6 py-4 bg-white/10 border border-white/20 rounded-xl text-white text-lg placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
-</div>
-<button onClick={searchArtistOrAlbum} disabled={search.loading} className="w-full px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-3">
-{search.loading ? <Loader2 className="w-6 h-6" /> : <Search className="w-6 h-6" />}
+<button onClick={searchArtistOrAlbum} disabled={search.loading} className="w-full px-6 py-3 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl font-semibold flex items-center justify-center gap-2">
+{search.loading ? <Loader2 className="w-5 h-5" /> : <Search className="w-5 h-5" />}
 {search.loading ? 'Searching…' : 'Search'}
 </button>
-</>
+</div>
 ) : null}
-</div>
-)}
 
 {search.error && (
-<div className="bg-red-500/20 border border-red-500/50 rounded-xl p-5 mt-6">
-<p className="text-red-200 text-lg">{search.error}</p>
+<div className="bg-red-500/20 border border-red-500/50 rounded-xl p-4 mt-4">
+<p className="text-red-200">{search.error}</p>
 </div>
 )}
 
 {search.suggestions.length > 0 && (
-<div className="space-y-4 mt-8">
-<h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Select {state.mode === 'artist' ? 'an artist' : 'an album'}:</h3>
-<div className="space-y-3">
+<div ref={resultsRef} className="space-y-3 mt-6">
+<h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">Select {state.mode === 'artist' ? 'an artist' : 'an album'} ({search.suggestions.length} results):</h3>
+<div className="grid grid-cols-1 md:grid-cols-2 gap-2">
 {paginatedSuggestions.map((item) => (
 <button
 key={item.type === 'artist' ? item.artistId : item.collectionId}
 onClick={() => item.type === 'artist' ? selectArtistForAlbums(item) : selectSingleAlbum(item)}
 disabled={search.loadingSongs}
-className="w-full bg-white/10 hover:bg-white/20 disabled:cursor-default rounded-xl p-5 text-left transition-all border border-white/20"
+className="w-full bg-white/10 hover:bg-white/20 disabled:cursor-default rounded-xl p-4 text-left transition-all border border-white/20"
 >
-<div className="flex items-center justify-between gap-4">
-<div className="flex items-center gap-4 flex-1">
-{item.artworkUrl100 && <img src={item.artworkUrl100} alt="" className="w-16 h-16 rounded-lg" />}
-<div className="flex-1">
-<p className="text-white font-semibold text-xl">{item.type === 'artist' ? item.artistName : item.collectionName}</p>
-{item.type === 'album' && (<>
-{item.artistName && <p className="text-gray-300 text-base mt-1">{item.artistName}</p>}
-{item.releaseDate && <p className="text-gray-400 text-sm mt-0.5">{new Date(item.releaseDate).getFullYear()}</p>}
-</>)}
+<div className="flex items-center justify-between gap-3">
+<ArtistThumb url={item.type === 'artist' ? artistArt[item.artistId] : item.artworkUrl100} />
+<div className="flex-1 min-w-0">
+<p className="text-white font-semibold text-base truncate">{item.type === 'artist' ? item.artistName : item.collectionName}</p>
+{item.type === 'artist'
+? (item.primaryGenreName && <p className="text-gray-300 text-sm mt-1 truncate">{item.primaryGenreName}</p>)
+: <p className="text-gray-300 text-sm mt-1 truncate">{[item.artistName, item.releaseDate ? new Date(item.releaseDate).getFullYear() : ''].filter(Boolean).join(' · ')}</p>}
 </div>
-</div>
-{search.loadingSongs && search.loadingId === suggestionLoadId(item) ? <Loader2 className="w-7 h-7 text-white" /> : <ChevronRight className="w-7 h-7 text-gray-300" />}
+{search.loadingSongs && search.loadingId === suggestionLoadId(item) ? <Loader2 className="w-5 h-5 text-white" /> : <ChevronRight className="w-5 h-5 text-gray-300" />}
 </div>
 </button>
 ))}
 </div>
 {search.suggestions.length > itemsPerPage && (
-<div className="flex justify-center gap-3 mt-6">
+<div className="flex justify-center gap-3 mt-4">
 <button onClick={() => setSearch(s => ({ ...s, page: Math.max(0, s.page - 1) }))} disabled={search.page === 0} className="px-4 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white rounded-lg">Previous</button>
 <span className="px-4 py-2 text-white">Page {search.page + 1} of {Math.ceil(search.suggestions.length / itemsPerPage)}</span>
 <button onClick={() => setSearch(s => ({ ...s, page: Math.min(Math.ceil(s.suggestions.length / itemsPerPage) - 1, s.page + 1) }))} disabled={search.page >= Math.ceil(search.suggestions.length / itemsPerPage) - 1} className="px-4 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white rounded-lg">Next</button>
@@ -3548,7 +3651,7 @@ className="w-full bg-white/10 hover:bg-white/20 disabled:cursor-default rounded-
 
 {/* Album mode — bottom action area */}
 {state.mode === 'album' && (state.pickedAlbum || rankingTabs.filter(t => t.ready).length > 0) && (
-<div className="mt-8 pt-6 border-t border-white/10 space-y-3">
+<div className={showAlbumSearch ? "mt-8 pt-6 border-t border-white/10 space-y-3" : "space-y-3"}>
 {/* Queued albums list with delete buttons */}
 {(() => {
 const items = rankingTabs.filter(t => t.ready);
@@ -3669,15 +3772,10 @@ Add artist
 </div>
 )}
 
-<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-10 shadow-2xl border border-white/10">
-<div className="flex items-center gap-3 mb-6">
-<button onClick={backFromAlbums} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors">
-<ArrowLeft className="w-6 h-6 text-white" />
-</button>
-<div className="flex-1">
+<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-5 sm:p-8 shadow-2xl border border-white/10">
+<div className="mb-6">
 <h2 className="text-2xl font-bold text-white">Select Albums</h2>
 <p className="text-gray-300 text-sm mt-1">Choose which albums to include</p>
-</div>
 </div>
 
 <div className="flex flex-wrap items-center gap-3 mb-4">
@@ -3703,7 +3801,8 @@ Show singles, EPs and other editions{!showAllReleases && state.albums.length > p
 {rymPickerRatings.size > 0 && (
 <p className="text-amber-300/80 text-sm mb-3">Albums you rated on RYM start ticked. Tap any album to add or remove it.</p>
 )}
-<div className="grid grid-cols-2 md:grid-cols-3 gap-4 max-h-[500px] overflow-y-auto pr-2">
+{/* Same tiles as Guesser's album picker: one size of cover, as many columns as fit */}
+<div className="album-picker-grid">
 {pickerAlbums.map((album) => (
 <button
 key={album.collectionId}
@@ -3714,10 +3813,10 @@ setState(s => ({ ...s, selectedAlbums: newSet }));
 setRankingTabs(tabs => tabs.map(t => t.id === activeTabId ? { ...t, selectedAlbums: newSet } : t));
 }}
 aria-pressed={state.selectedAlbums.has(album.collectionId)}
-className={`relative p-4 rounded-xl transition-all border-2 ${state.selectedAlbums.has(album.collectionId) ? 'bg-white/20 border-white' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}
+className={`relative p-3 rounded-xl transition-all border-2 ${state.selectedAlbums.has(album.collectionId) ? 'bg-white/20 border-white' : 'bg-white/5 border-white/10 hover:bg-white/10'}`}
 >
 {state.selectedAlbums.has(album.collectionId) && <SelectedTick />}
-<img src={album.artworkUrl100} alt={album.collectionName} className="w-full aspect-square rounded-lg mb-3" />
+<img src={album.artworkUrl100} alt="" loading="lazy" className="w-full aspect-square rounded-lg mb-2 object-cover bg-white/5" />
 <p className="text-white font-medium text-sm text-center line-clamp-2">{album.collectionName}</p>
 {album.source !== 'bandcamp' && <p className="text-gray-400 text-xs text-center mt-1">{releaseLabel(album)}</p>}
 {rymPickerRatings.has(album.collectionId) && (
@@ -3727,7 +3826,7 @@ className={`relative p-4 rounded-xl transition-all border-2 ${state.selectedAlbu
 ))}
 </div>
 
-<div className="mt-6 space-y-3">
+<div className="mt-6">
 <button
 onClick={() => {
 const t = createNewTab('artist');
@@ -3736,11 +3835,14 @@ setActiveTabId(t.id);
 setState(s => ({ ...s, stage: 'search' }));
 setSearch(sv => ({ ...sv, artistName: '', suggestions: [], error: '' }));
 }}
-className="w-full px-8 py-4 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-semibold flex items-center justify-center gap-3"
+className="w-full px-6 py-3 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl font-semibold flex items-center justify-center gap-2"
 >
-<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4"/></svg>
+<Plus className="w-5 h-5" />
 Add Another Artist
 </button>
+</div>
+{/* Kept in view at the bottom of the screen while the albums scroll, like Guesser's Play Game */}
+<div className="sticky bottom-4 z-20 mt-3 rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.5)]">
 {rankingTabs.length > 1 ? (
 <button
 onClick={() => startRankingFromArtistTabs(state.selectedAlbums)}
@@ -3918,43 +4020,88 @@ Continue Ranking
 
 {state.stage === 'results' && (
 <div className="space-y-6 mt-8">
-<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-10 shadow-2xl border border-white/10">
+<div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-5 sm:p-10 shadow-2xl border border-white/10">
 <h2 className="text-xs font-semibold uppercase tracking-wider text-white/50 text-center mb-3">Ranking complete</h2>
-<p className="text-gray-300 text-center mb-8 text-lg">
+<p className="text-gray-300 text-center mb-6 text-lg">
 {getRankingTitle()} • {activeSongCount} songs
 </p>
 
+{/* Export and the next steps come first, so they aren't below a ranking of a hundred songs */}
+<div className="space-y-3 mb-8">
+<p className="text-xs font-semibold uppercase tracking-wider text-white/50 text-center">Export your ranking</p>
+<div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+<button onClick={exportToPDF} className="h-11 px-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-medium border border-white/20 flex items-center justify-center gap-2 transition-colors">
+<Download className="w-4 h-4" />PDF
+</button>
+<button onClick={exportToTXT} className="h-11 px-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-medium border border-white/20 flex items-center justify-center gap-2 transition-colors">
+<Download className="w-4 h-4" />TXT
+</button>
+<button onClick={exportToPNG} className="h-11 px-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-medium border border-white/20 flex items-center justify-center gap-2 transition-colors">
+<Download className="w-4 h-4" />PNG
+</button>
+<button
+onClick={copyToClipboard}
+className={`h-11 px-4 text-white rounded-xl font-medium border flex items-center justify-center gap-2 transition-colors ${copyStatus === 'copied' ? 'bg-green-500/20 border-green-500/40' : copyStatus === 'error' ? 'bg-red-500/20 border-red-500/40' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
+>
+{copyStatus === 'copied'
+? <><Check className="w-4 h-4" />Copied</>
+: copyStatus === 'error'
+? <><X className="w-4 h-4" />Failed</>
+: <><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg>Copy</>
+}
+</button>
+</div>
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+<button
+onClick={() => setShowTierlistExport(true)}
+className="h-11 px-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-medium border border-white/20 flex items-center justify-center gap-2 transition-colors"
+>
+<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h8m-8 4h4" /></svg>
+Send to Tier List
+</button>
+<button
+onClick={handleUndo}
+disabled={sorting.history.length === 0}
+title={sorting.history.length === 0 ? 'No picks to take back' : 'Go back to your last pick (Ctrl+Z)'}
+className="h-11 px-4 bg-white/10 hover:bg-white/20 disabled:opacity-40 disabled:hover:bg-white/10 disabled:cursor-not-allowed text-white rounded-xl font-medium border border-white/20 flex items-center justify-center gap-2 transition-colors"
+>
+<Undo className="w-4 h-4" />
+Undo Last Pick
+</button>
+</div>
+</div>
+
+{/* Grid only helps when the songs come from different albums; one album would repeat one cover */}
+{resultAlbumCount > 1 && (
 <div className="flex justify-center gap-2 mb-6">
 <button
 onClick={() => setViewMode('grid')}
-className={`px-4 py-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'grid'
-                                                   ? 'bg-white text-black'
-                                                   : 'bg-white/10 text-white hover:bg-white/20'
-                                                   }`}
+aria-pressed={viewMode === 'grid'}
+className={`h-10 px-4 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors ${viewMode === 'grid' ? 'bg-white text-black' : 'bg-white/10 text-white hover:bg-white/20'}`}
 >
-<Grid className="w-5 h-5" />
+<Grid className="w-4 h-4" />
 Grid
 </button>
 <button
 onClick={() => setViewMode('list')}
-className={`px-4 py-2 rounded-lg flex items-center gap-2 transition-colors ${viewMode === 'list'
-                                                   ? 'bg-white text-black'
-                                                   : 'bg-white/10 text-white hover:bg-white/20'
-                                                   }`}
+aria-pressed={viewMode === 'list'}
+className={`h-10 px-4 rounded-lg flex items-center gap-2 text-sm font-medium transition-colors ${viewMode === 'list' ? 'bg-white text-black' : 'bg-white/10 text-white hover:bg-white/20'}`}
 >
-<List className="w-5 h-5" />
+<List className="w-4 h-4" />
 List
 </button>
 </div>
+)}
 
-{viewMode === 'grid' ? (
-<div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 max-h-[600px] overflow-y-auto pr-2 mb-6">
+{/* The list is part of the page (no box of its own to scroll inside) */}
+{viewMode === 'grid' && resultAlbumCount > 1 ? (
+<div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 mb-8">
 {sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx)).map((songIdx, rank) => {
 const song = state.songData[songIdx];
 return (
 <div
 key={rank}
-className="bg-white/10 rounded-xl p-3 hover:bg-white/20 transition-colors border border-white/10 relative"
+className="bg-white/10 rounded-xl p-3 border border-white/10 relative"
 >
 <div className="absolute top-2 left-2 bg-black/80 text-white font-bold text-base px-2 py-1 rounded-lg z-10">
 #{rank + 1}
@@ -3962,8 +4109,9 @@ className="bg-white/10 rounded-xl p-3 hover:bg-white/20 transition-colors border
 {song?.artwork ? (
 <img
 src={song.artwork}
-alt={state.songs[songIdx]}
-className="w-full aspect-square rounded-lg mb-2"
+alt=""
+loading="lazy"
+className="w-full aspect-square object-cover rounded-lg mb-2"
 />
 ) : (
 <div className="w-full aspect-square rounded-lg mb-2 bg-white/5 flex items-center justify-center">
@@ -3978,80 +4126,33 @@ className="w-full aspect-square rounded-lg mb-2"
 })}
 </div>
 ) : (
-<div className="space-y-3 max-h-[600px] overflow-y-auto pr-2 mb-6">
+<ol className="space-y-2 mb-8">
 {sorting.sortedIndices.filter(idx => !state.excludedSongs.has(idx)).map((songIdx, rank) => (
-<div
+<li
 key={rank}
-className="bg-white/10 rounded-xl p-5 flex items-center gap-5 hover:bg-white/20 transition-colors border border-white/10"
+className="bg-white/10 rounded-xl px-4 py-3 sm:px-5 flex items-center gap-4 border border-white/10"
 >
-<div className="text-3xl font-bold text-white w-16">#{rank + 1}</div>
-{state.songData[songIdx]?.artwork && (
+<div className="text-xl sm:text-2xl font-bold text-white w-12 sm:w-14 flex-shrink-0">#{rank + 1}</div>
+{resultAlbumCount > 1 && state.songData[songIdx]?.artwork && (
 <img
 src={state.songData[songIdx].artwork}
 alt=""
-className="w-16 h-16 rounded-lg"
+loading="lazy"
+className="w-12 h-12 rounded-lg object-cover flex-shrink-0"
 />
 )}
-<div className="flex-1">
-<p className="text-white text-xl font-medium">{state.songs[songIdx]}</p>
-</div>
-</div>
+<p className="flex-1 min-w-0 text-white text-base sm:text-lg font-medium break-words">{state.songs[songIdx]}</p>
+</li>
 ))}
-</div>
+</ol>
 )}
 
 <div className="flex flex-col gap-3">
-<p className="text-xs font-semibold uppercase tracking-wider text-white/50 text-center">Export your ranking</p>
-<div className="grid grid-cols-4 gap-3">
-<button
-onClick={exportToPDF}
-className="px-4 py-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 flex flex-col items-center justify-center gap-1 transition-all"
->
-<Download className="w-5 h-5" />
-<span className="text-sm">PDF</span>
-</button>
-<button
-onClick={exportToTXT}
-className="px-4 py-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 flex flex-col items-center justify-center gap-1 transition-all"
->
-<Download className="w-5 h-5" />
-<span className="text-sm">TXT</span>
-</button>
-<button
-onClick={exportToPNG}
-className="px-4 py-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 flex flex-col items-center justify-center gap-1 transition-all"
->
-<Download className="w-5 h-5" />
-<span className="text-sm">PNG</span>
-</button>
-<button
-onClick={copyToClipboard}
-className={`px-4 py-4 text-white rounded-xl font-semibold border flex flex-col items-center justify-center gap-1 transition-all ${copyStatus === 'copied' ? 'bg-green-500/20 border-green-500/40' : copyStatus === 'error' ? 'bg-red-500/20 border-red-500/40' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
->
-{copyStatus === 'copied'
-? <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7"/></svg><span className="text-sm">Copied</span></>
-: copyStatus === 'error'
-? <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/></svg><span className="text-sm">Failed</span></>
-: <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"/></svg><span className="text-sm">Copy</span></>
-}
-</button>
-</div>
-<button
-onClick={() => setShowTierlistExport(true)}
-className="w-full px-6 py-4 text-white rounded-xl font-semibold flex items-center justify-center gap-2 transition-all border border-white/30"
-style={{ background: 'linear-gradient(135deg, rgba(255,127,127,0.2), rgba(127,191,255,0.2))', backdropFilter: 'blur(10px)' }}
->
-<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h8m-8 4h4" />
-</svg>
-Send to Tier List
-</button>
 <button
 onClick={handleTryAnother}
-className="w-full px-6 py-4 bg-white/5 hover:bg-white/10 text-white rounded-xl font-semibold border border-white/20 flex items-center justify-center gap-2 transition-all"
+className="w-full h-12 px-6 bg-white text-black hover:bg-gray-100 rounded-xl font-semibold flex items-center justify-center gap-2 transition-colors"
 >
-<Music className="w-5 h-5" />
-Try Another Artist / Album
+Rank Something Else
 </button>
 {state.mode === 'album' && rankingTabs.length === 0 && (
 <button
@@ -4060,9 +4161,9 @@ addNewTab('album');
 setState(s => ({ ...s, stage: 'search' }));
 setSearch(sv => ({ ...sv, albumName: '', albumArtist: '', albumYear: '', suggestions: [], error: '' }));
 }}
-className="w-full px-6 py-4 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 flex items-center justify-center gap-2 transition-all"
+className="w-full h-12 px-6 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold border border-white/20 flex items-center justify-center gap-2 transition-colors"
 >
-<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4"/></svg>
+<Plus className="w-5 h-5" />
 Add Another Album
 </button>
 )}
@@ -4145,6 +4246,16 @@ onMoveBottom={notification.type === 'trending-down' ? () => moveToBottom(notific
 />
 )}
 
+{saveNotice && (
+<div role="status" className="notification-enter fixed bottom-6 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm bg-neutral-900/90 backdrop-blur-xl rounded-xl p-4 border border-white/20 shadow-2xl z-50 flex items-start gap-3">
+<AlertCircle className="w-5 h-5 text-white flex-shrink-0 mt-0.5" />
+<p className="flex-1 text-white text-sm leading-relaxed">{saveNotice}</p>
+<button onClick={() => setSaveNotice(null)} aria-label="Dismiss" className="text-white/70 hover:text-white">
+<X className="w-5 h-5" />
+</button>
+</div>
+)}
+
 {contextMenu && (
 <ContextMenu
 x={contextMenu.x}
@@ -4180,17 +4291,6 @@ alertOnly={modalConfig.alertOnly}
 
 ReactDOM.render(<RankerMode />, document.getElementById('root'));
 </script>
-<!-- Help Button -->
-<button id="helpBtn" aria-label="Help" title="Help"
-onclick="document.getElementById('helpModal').classList.remove('hidden'); document.body.style.overflow='hidden'; window.openHelpInit('helpModal','helpSearch');"
-class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
-style="background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(20px); box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
-<svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-</svg>
-</button>
-
 <!-- Help Modal -->
 <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
 style="background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);"
@@ -4262,7 +4362,7 @@ While ranking
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo."><strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo.</p><p data-help-text="<strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one."><strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one.</p><p data-help-text="<strong>Undo:</strong> takes back your last pick. You can undo more than once."><strong>Undo:</strong> takes back your last pick. You can undo more than once.</p><p data-help-text="<strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie."><strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie.</p><p data-help-text="<strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking."><strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking.</p><p data-help-text="<strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you."><strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you.</p><p data-help-text="<strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it."><strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it.</p>
+    <p data-help-text="<strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo. Holding a key down only counts once, and a quick double press counts as one pick, so a slip doesn't race ahead."><strong>Pick:</strong> click the song you prefer. With a keyboard, press ← or 1 for the left song and → or 2 for the right one, and Ctrl+Z (⌘+Z on a Mac) to undo. Holding a key down only counts once, and a quick double press counts as one pick, so a slip doesn't race ahead.</p><p data-help-text="<strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one."><strong>Preview:</strong> the play button plays a 30-second clip, if Apple Music has one.</p><p data-help-text="<strong>Undo:</strong> takes back your last pick. You can undo more than once, and it still works after you reload the page."><strong>Undo:</strong> takes back your last pick. You can undo more than once, and it still works after you reload the page.</p><p data-help-text="<strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie."><strong>Skip:</strong> can't decide? Skip it and Ranker compares the song with a neighbouring one instead. If there's nothing else to compare it with, the two are treated as a tie.</p><p data-help-text="<strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking."><strong>Right-click a song:</strong> Mark as Best sends it straight to #1, Mark as Worst sends it to the bottom and Exclude Song takes it out of the ranking.</p><p data-help-text="<strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you."><strong>Shortcuts:</strong> when a song is clearly heading for the top or bottom, Ranker offers to move it there for you.</p><p data-help-text="<strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it."><strong>View Current Rankings:</strong> shows the order so far without finishing. Songs that haven't had their turn yet aren't in it.</p>
 </div>
 </div>
 <div data-help-section="results" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4274,7 +4374,7 @@ Results
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks.">When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks.</p>
+    <p data-help-text="When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks (when you've ranked more than one album). Undo Last Pick takes you back into the picks if the last one was a slip.">When you're done you get your full list from #1 down. Switch between Grid and List to change how it looks (when you've ranked more than one album). Undo Last Pick takes you back into the picks if the last one was a slip.</p>
 </div>
 </div>
 <div data-help-section="saving" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -4286,7 +4386,7 @@ Saving and exporting
 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
 </div>
 <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-    <p data-help-text="<strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything."><strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything.</p><p data-help-text="<strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device."><strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device.</p><p data-help-text="<strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere."><strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere.</p><p data-help-text="<strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched."><strong>Send to Tier List:</strong> turns your ranking into a tier list (S to F, based on where each song landed) and opens it in a new tab. Your other tier lists aren't touched.</p>
+    <p data-help-text="<strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything. Each ranking gets its own save, so starting a new one never overwrites a finished one. The 20 most recent are kept under Continue a recent ranking on the first screen."><strong>Auto-save:</strong> your progress is saved in your browser after every pick, so closing the tab doesn't lose anything. Each ranking gets its own save, so starting a new one never overwrites a finished one. The 20 most recent are kept under Continue a recent ranking on the first screen.</p><p data-help-text="<strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device."><strong>Save Progress and Load Save:</strong> download your session as a file and load it again later, even on another device.</p><p data-help-text="<strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere."><strong>Export:</strong> download your ranking as a PDF, text file or PNG, or copy it to paste somewhere.</p><p data-help-text="<strong>Send to Tier List:</strong> turns your ranking into a tier list and opens it in a new tab. You choose how many songs go in each tier, from S to F (or split them evenly). Your other tier lists aren't touched."><strong>Send to Tier List:</strong> turns your ranking into a tier list and opens it in a new tab. You choose how many songs go in each tier, from S to F (or split them evenly). Your other tier lists aren't touched.</p>
 </div>
 </div>
 </div>

@@ -138,7 +138,9 @@
             flex: 0 0 260px;
             scroll-snap-align: start;
         }
-    </style>
+    /* Album picker tiles (the same in Ranker and Guesser): one cover size, as many columns as fit, never fewer than two */
+.album-picker-grid { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(9.5rem, calc(50% - 0.375rem)), 1fr)); }
+</style>
     <script>
         // Missing album art: swap the browser's broken-image icon for a quiet placeholder.
         (function () {
@@ -423,7 +425,9 @@
         const MIN_ALBUM_TRACKS = 6;
         const catNorm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’‘`]/g, '').replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
         const EDITION_WORDS = /\b(deluxe|edition|version|expanded|remaster(ed)?|anniversary|bonus|special|platinum|collector'?s|super|reissue|explicit|clean|mono|stereo|legacy|soundtrack|motion picture|original score)\b/i;
-        const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|mix|remix|instrumental|a ?cappella|acapella|demo|acoustic|explicit|clean|feat|ft|featuring|session|take)\b/i;
+        // Words that mark a version of a song rather than a song: "(Remixed by Avicii)", "(Kontrol Mixx)", "(Raw Dub)",
+        // "(Romanthony's Unplugged)", "(Drumless Edition)", "(Studio Outtakes)"...
+        const VERSION_WORDS = /\b(remaster(ed)?|live|mono|stereo|version|edit|edition|mixx?|remix(es|ed)?|rmx|dub|instrumental|a ?cappella|acc?apella|demo|acoustic|unplugged|extended|drumless|outtakes?|unfinished|explicit|clean|feat|ft|featuring|session|take)\b/i;
         const NOT_AN_ALBUM = /\b(karaoke|instrumentals?|a ?cappella|acapella|remix(es)?|remixed|rmx|dance mixes|dj mix(es)?|mixes|video album|reconfigured|reworked|reimagined)\b/i;
         // Live recordings ("I Might Be Wrong (Live)", "Live at Wembley", "Alive 2007") but not "Live Through This"
         const LIVE_RELEASE = /\blive (at|from|in|on|recordings?|sessions?|tour)\b|[(\[][^)\]]*\blive\b[^)\]]*[)\]]|\s?[-–—:]\s.*\blive\b|\bunplugged\b|\bin concert\b|\balive (19|20)\d\d\b|\bsessions\b/i;
@@ -479,7 +483,11 @@
             return [...albums].sort((a, b) => order[releaseKind(a)] - order[releaseKind(b)] || new Date(b.releaseDate || 0) - new Date(a.releaseDate || 0));
         };
         // The same song whatever the version: "Airbag (Remastered)", "Airbag" and "Airbag - Live" share a key
-        const songKey = (name) => catNorm(stripVersionTags(name, VERSION_WORDS)) || catNorm(name);
+        // A leading "The" and the dot in "83.7" don't count ("Brainwasher" is "The Brainwasher", "WDPK 83.7 FM" is "Wdpk 837 FM")
+        const songKey = (name) => {
+            const tidy = (s) => s.replace(/^the /, '').replace(/(\d) (?=\d)/g, '$1');
+            return tidy(catNorm(stripVersionTags(name, VERSION_WORDS))) || catNorm(name);
+        };
         // Which of two versions of a song to keep: the plain title, then the original (earliest) release.
         // Apple gives a song on a soundtrack or best-of the original song's date, so when the dates match,
         // the copy on the earliest album wins (Back In Black's own album, not the Iron Man 2 soundtrack).
@@ -497,8 +505,68 @@
             const pool = good.length ? good : songs;
             return pool[Math.floor(Math.random() * pool.length)];
         };
-        // Medleys ("Human After All / Together / One More Time / …") can't really be guessed, so they're left out
-        const MEDLEY = /\bmedley\b|\s\/\s.*\s\/\s/i;
+        // Medleys can't really be guessed, so they're left out: "Human After All / Together / One More Time / …", and
+        // live mash-ups of two songs ("Robot Rock / Oh Yeah (Live)")
+        const MEDLEY = /\bmedley\b|\s\/\s.*\s\/\s|\s\/\s.*[(\[][^)\]]*\blive\b/i;
+        // A remix still standing after versions are merged is a remix of someone else's song, or of one that isn't in
+        // the game ("Starboy (feat. Daft Punk) [Kygo Remix]", "Chord Memory (Daft Punk Remix)"), not a song to guess
+        const REMIX = /[(\[][^)\]]*\b(remix(es|ed)?|rmx|dub|mixx?)\b[^)\]]*[)\]]|\s-\s.*\b(remix|rmx|dub|mix)\b/i;
+        // The songs in a game: one entry per song (other versions of it, "(Remastered)", live takes and remixes, are
+        // merged into it), without medleys or stray remixes, unless that would leave nothing
+        const poolSongs = (tracks) => {
+            const byKey = new Map();
+            for (const song of tracks) {
+                const key = songKey(song.name);
+                if (!byKey.has(key) || betterVersion(song, byKey.get(key)) < 0) byKey.set(key, song);
+            }
+            const every = [...byKey.values()];
+            const kept = every.filter(song => !MEDLEY.test(song.name || '') && !REMIX.test(song.name || ''));
+            return kept.length ? kept : every;
+        };
+
+        // ── Song search ── matching what's typed in the guess box against song titles
+        // Edits (a letter added, dropped, changed or two swapped) needed to turn a into b, giving up past max
+        const editDistance = (a, b, max) => {
+            if (Math.abs(a.length - b.length) > max) return max + 1;
+            let before = null;
+            let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+            for (let i = 1; i <= a.length; i++) {
+                const cur = [i];
+                let best = i;
+                for (let j = 1; j <= b.length; j++) {
+                    let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+                    if (before && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, before[j - 2] + 1);
+                    cur[j] = v;
+                    if (v < best) best = v;
+                }
+                if (best > max) return max + 1;
+                before = prev;
+                prev = cur;
+            }
+            return prev[b.length];
+        };
+        // A typed word close enough to a word of the title: the start of it, or one slip away (two for long words),
+        // whole or half-typed. Words under four letters have to be typed right.
+        const nearWord = (typed, word) => {
+            if (word.startsWith(typed)) return true;
+            const allowed = typed.length >= 7 ? 2 : typed.length >= 4 ? 1 : 0;
+            if (!allowed) return false;
+            return editDistance(typed, word, allowed) <= allowed
+                || (word.length > typed.length && editDistance(typed, word.slice(0, typed.length), allowed) <= allowed);
+        };
+        // How well a title matches what was typed (q, already through catNorm), lower is better: 0 the exact title,
+        // 1 the title starts with it, 2 a word starts with it, 3 it's inside the title ("ound the" finds "Around the
+        // World"), 4 every word typed is close to a word in the title ("arond the" finds it too). -1 for no match.
+        const songMatchScore = (name, q) => {
+            const n = catNorm(name);
+            if (!q || !n) return -1;
+            if (n === q || songKey(name) === q) return 0;
+            if (n.startsWith(q)) return 1;
+            if ((' ' + n).includes(' ' + q)) return 2;
+            if (q.length >= 3 && n.includes(q)) return 3;
+            const words = n.split(' ');
+            return q.split(' ').every(t => words.some(w => nearWord(t, w))) ? 4 : -1;
+        };
 
         // ── Shared games ── a link that opens the same game (same albums, same answer) for someone else.
         // The answer is scrambled so it can't be read straight off the link; this only stops a quick peek.
@@ -516,6 +584,49 @@
                 const okIds = Array.isArray(data.c) && data.c.length > 0 && data.c.length <= 100 && data.c.every(id => Number.isInteger(id) && id > 0);
                 return okIds && typeof data.s === 'string' && data.s.trim() ? data : null;
             } catch (_) { return null; }
+        };
+
+        // The game in progress is saved with its answer scrambled the same way, as its place in the song list, so it
+        // can't be read straight out of the browser's saved data. Like the shared links, this only stops a quick look:
+        // the game runs in the browser, so someone determined enough can always dig the answer out.
+        // Where a song sits in a song list: the same object, or failing that the same title on the same album
+        const songIndex = (songs, song) => {
+            if (!song) return -1;
+            const i = songs.indexOf(song);
+            return i >= 0 ? i : songs.findIndex(s => s && s.name === song.name && s.albumId === song.albumId && s.trackNumber === song.trackNumber);
+        };
+        const packGame = (game, paused) => {
+            const i = songIndex(game.allSongs, game.targetSong);
+            // Normally just the answer's place in the list; if it somehow isn't in the list, the answer itself
+            // (scrambled the same way), so a game can never be saved without its answer
+            const bytes = [...new TextEncoder().encode(JSON.stringify(i >= 0 ? { i, r: Math.random() } : { i: -1, t: game.targetSong, r: Math.random() }))];
+            return {
+                v: 2,
+                paused: !!paused,
+                selectedArtists: game.selectedArtists,
+                selectedAlbums: game.selectedAlbums,
+                allSongs: game.allSongs,
+                guesses: game.guesses,
+                a: btoa(String.fromCharCode(...scramblePuzzle(bytes))),
+                ...(game.artistsCounted ? { artistsCounted: true } : {})
+            };
+        };
+        const unpackGame = (saved) => {
+            if (!saved || !Array.isArray(saved.allSongs) || !saved.allSongs.length || !Array.isArray(saved.guesses)) return null;
+            // Saves from before the answer was scrambled have it in plain view
+            let targetSong = saved.targetSong ? (saved.allSongs[songIndex(saved.allSongs, saved.targetSong)] || saved.targetSong) : null;
+            if (saved.a) {
+                try {
+                    const bytes = scramblePuzzle([...atob(saved.a)].map(ch => ch.charCodeAt(0)));
+                    const p = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
+                    targetSong = (p.i >= 0 ? saved.allSongs[p.i] : p.t) || null;
+                } catch (_) { targetSong = null; }
+            }
+            if (!targetSong) return null;
+            // Games started before the update already added their artists to the favourite-artist counts when they
+            // began (it now happens when a game ends), so they're marked to not count them a second time
+            const artistsCounted = !!saved.artistsCounted || (!saved.a && !!saved.targetSong);
+            return { selectedArtists: saved.selectedArtists || [], selectedAlbums: saved.selectedAlbums || [], allSongs: saved.allSongs, targetSong, guesses: saved.guesses, artistsCounted };
         };
 
         // Background when no covers are on screen
@@ -564,7 +675,7 @@
         };
 
         // --- Reusable Components ---
-        const ConfirmDialog = ({ isOpen, onConfirm, onCancel, title, message }) => {
+        const ConfirmDialog = ({ isOpen, onConfirm, onCancel, title, message, confirmLabel }) => {
             if (!isOpen) return null;
 
             return (
@@ -583,13 +694,61 @@
                                 onClick={onConfirm}
                                 className="flex-1 px-4 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold"
                             >
-                                Confirm
+                                {confirmLabel || 'Confirm'}
                             </button>
                         </div>
                     </div>
                 </div>
             );
         };
+
+        // ── Shared page header ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+        // The logo, then on the right Back (when there's a step to go back to), the tool's own buttons and Help. The buttons stay together: beside the logo when they fit, on their own row below it when they don't.
+        // Toolbar buttons all use TOOLBAR_BTN (icon and label; the label hides on phones) or TOOLBAR_ICON_BTN (icon only).
+        const TOOLBAR_BTN = 'h-10 px-3 lg:px-4 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
+        const TOOLBAR_ICON_BTN = 'h-10 w-10 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
+        const openHelp = () => {
+            const modal = document.getElementById('helpModal');
+            if (!modal) return;
+            modal.classList.remove('hidden');
+            document.body.style.overflow = 'hidden';
+            if (window.openHelpInit) window.openHelpInit('helpModal', 'helpSearch');
+        };
+        function ToolHeader({ onBack, children }) {
+            // Stays at the top while scrolling when it's one row. When the buttons wrap onto more rows (phones, with a
+            // lot of buttons) it scrolls away instead, so it doesn't take up a big part of a small screen.
+            const headerRef = React.useRef(null);
+            const [wrapped, setWrapped] = React.useState(false);
+            React.useEffect(() => {
+                const el = headerRef.current;
+                if (!el || !window.ResizeObserver) return;
+                const observer = new ResizeObserver(() => setWrapped(el.offsetHeight > 72));
+                observer.observe(el);
+                return () => observer.disconnect();
+            }, []);
+            return (
+                <header ref={headerRef} className={`${wrapped ? 'relative' : 'sticky'} top-0 z-30 bg-black/30 backdrop-blur-md border-b border-white/5`}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-h-[4rem] py-3 px-4 md:px-8">
+                        <a href="/" className="flex-shrink-0 hover:opacity-80 transition-opacity">
+                            <h1 className="text-2xl md:text-3xl font-bold text-white drop-shadow-lg whitespace-nowrap">µsic tools</h1>
+                        </a>
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                            {onBack && (
+                                <button onClick={onBack} className={TOOLBAR_BTN} aria-label="Back">
+                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                                    <span className="hidden sm:inline">Back</span>
+                                </button>
+                            )}
+                            {children}
+                            <button onClick={openHelp} className={TOOLBAR_ICON_BTN} aria-label="Help" title="Help">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                            </button>
+                        </div>
+                    </div>
+                </header>
+            );
+        }
+        // ── end shared page header ───────────────────────────────────────────────────
 
         // --- Background component ---
         function AnimatedBackground({ colors }) {
@@ -625,8 +784,9 @@
 
         // --- Main Guesser Component ---
         function GuesserMode() {
-            // A game in progress is saved as you play and picked up again after a reload, so reloading
-            // can't be used to dodge a loss
+            // Leaving a game never ends it. Back, the logo, reloading or closing the tab all keep it: it's saved after
+            // every guess and is still there when you come back. A game ends only when it's won, lost or given up, or
+            // when you start a different game while it's unfinished (which asks first and counts it as a loss).
             const [gameState, setGameState] = useState(() => {
                 const blank = {
                     stage: 'recentGames',
@@ -640,18 +800,14 @@
                     won: false
                 };
                 const saved = storage.get(CURRENT_GAME_KEY, null);
-                if (saved && saved.targetSong && Array.isArray(saved.allSongs) && saved.allSongs.length && Array.isArray(saved.guesses)) {
-                    return {
-                        ...blank,
-                        stage: 'playing',
-                        selectedArtists: saved.selectedArtists || [],
-                        selectedAlbums: saved.selectedAlbums || [],
-                        allSongs: saved.allSongs,
-                        targetSong: saved.targetSong,
-                        guesses: saved.guesses
-                    };
-                }
+                const game = unpackGame(saved);
+                if (game && !saved.paused) return { ...blank, stage: 'playing', ...game };
                 return blank;
+            });
+            // An unfinished game you went Back from, waiting on the start screen to be resumed
+            const [pausedGame, setPausedGame] = useState(() => {
+                const saved = storage.get(CURRENT_GAME_KEY, null);
+                return saved && saved.paused ? unpackGame(saved) : null;
             });
 
             const [searchState, setSearchState] = useState({
@@ -702,20 +858,17 @@
                 artistCounts: {}
             }));
 
-            // Save the game in progress after every guess; forget it once it's over or left
+            // Save the unfinished game (the one on screen, or the one waiting on the start screen) after every change;
+            // forget it once it's over
             useEffect(() => {
-                if (gameState.stage === 'playing' && gameState.targetSong && !gameState.gameOver) {
-                    storage.set(CURRENT_GAME_KEY, {
-                        selectedArtists: gameState.selectedArtists,
-                        selectedAlbums: gameState.selectedAlbums,
-                        allSongs: gameState.allSongs,
-                        targetSong: gameState.targetSong,
-                        guesses: gameState.guesses
-                    });
+                const live = gameState.stage === 'playing' && gameState.targetSong && !gameState.gameOver;
+                const game = live ? gameState : pausedGame;
+                if (game && game.targetSong) {
+                    storage.set(CURRENT_GAME_KEY, packGame(game, !live));
                 } else {
                     try { localStorage.removeItem(CURRENT_GAME_KEY); } catch (_) { }
                 }
-            }, [gameState.stage, gameState.targetSong, gameState.guesses, gameState.gameOver]);
+            }, [gameState.stage, gameState.targetSong, gameState.guesses, gameState.gameOver, pausedGame]);
 
             // Load games once on mount
             const [initialLoad, setInitialLoad] = useState(true);
@@ -728,19 +881,16 @@
             }, [initialLoad]);
 
             
-            // Songs matching the current guess. Words have to match from their start ("zzzz" doesn't find
-            // "Bzzzz"), and the best match comes first: the exact title, then titles starting with what was
-            // typed, then titles with a word starting with it.
+            // Songs matching the current guess, the best match first (see songMatchScore), then the shortest title.
+            // Text inside a word and small typos still find the song.
             const filteredSongs = useMemo(() => {
                 const q = catNorm(currentGuess);
                 if (!q || gameState.stage !== 'playing') return [];
                 const scored = [];
                 for (const song of gameState.allSongs) {
                     if (gameState.guesses.find(g => g.song.name === song.name)) continue;
-                    const n = catNorm(song.name);
-                    const core = songKey(song.name);
-                    const score = n === q || core === q ? 0 : n.startsWith(q) ? 1 : (' ' + n).includes(' ' + q) ? 2 : -1;
-                    if (score >= 0) scored.push({ song, score, n });
+                    const score = songMatchScore(song.name, q);
+                    if (score >= 0) scored.push({ song, score, n: catNorm(song.name) });
                 }
                 scored.sort((a, b) => a.score - b.score || a.n.length - b.n.length || a.n.localeCompare(b.n));
                 return scored.slice(0, 10).map(s => s.song);
@@ -750,7 +900,7 @@
             const guessedMatch = useMemo(() => {
                 const q = catNorm(currentGuess);
                 if (!q || gameState.stage !== 'playing') return null;
-                const hit = gameState.guesses.find(g => { const n = catNorm(g.song.name); return n === q || songKey(g.song.name) === q || n.startsWith(q) || (' ' + n).includes(' ' + q); });
+                const hit = gameState.guesses.find(g => songMatchScore(g.song.name, q) >= 0);
                 return hit ? hit.song : null;
             }, [currentGuess, gameState.guesses, gameState.stage]);
 
@@ -813,6 +963,29 @@
                 setStats(newStats);
             }, []);
 
+            // Counts a finished game (won, lost or given up) in the stats, and its artists towards your favourite.
+            // Nothing is counted when a game starts, so starting one and leaving doesn't change anything.
+            const recordResult = (artists, won, guessCount, artistsCounted = false) => {
+                const next = {
+                    ...stats,
+                    guessDistribution: [...(stats.guessDistribution || [0, 0, 0, 0, 0, 0])],
+                    artistCounts: { ...(stats.artistCounts || {}) }
+                };
+                next.gamesPlayed++;
+                if (won) {
+                    next.gamesWon++;
+                    next.currentStreak++;
+                    next.maxStreak = Math.max(next.maxStreak, next.currentStreak);
+                    next.guessDistribution[guessCount - 1]++;
+                } else {
+                    next.currentStreak = 0;
+                }
+                if (!artistsCounted) (artists || []).forEach(a => { next.artistCounts[a.artistName] = (next.artistCounts[a.artistName] || 0) + 1; });
+                const top = Object.entries(next.artistCounts).sort((a, b) => b[1] - a[1])[0];
+                next.favoriteArtist = top ? top[0] : null;
+                saveStats(next);
+            };
+
             const saveRecentGame = useCallback((config) => {
                 const randomAlbumArt = config.albums[Math.floor(Math.random() * config.albums.length)]?.artworkUrl100;
 
@@ -834,30 +1007,14 @@
                 };
 
                 // Don't add to recent if it's already a pinned game
-                if (pinnedGames.find(g => g.fingerprint === fingerprint)) {
-                    saveStats({ ...stats });
-                    return;
-                }
+                if (pinnedGames.find(g => g.fingerprint === fingerprint)) return;
 
                 // Deduplicate: remove any existing recent game with the same fingerprint
                 const deduped = recentGames.filter(g => g.fingerprint !== fingerprint);
                 const updated = [newGame, ...deduped].slice(0, MAX_RECENT);
                 setRecentGames(updated);
                 storage.set('guesser_recent_games', updated);
-
-                const newStats = { ...stats };
-                config.artists.forEach(artist => {
-                    newStats.artistCounts = newStats.artistCounts || {};
-                    newStats.artistCounts[artist.artistName] = (newStats.artistCounts[artist.artistName] || 0) + 1;
-                });
-
-                const mostPlayed = Object.entries(newStats.artistCounts).sort((a, b) => b[1] - a[1])[0];
-                if (mostPlayed) {
-                    newStats.favoriteArtist = mostPlayed[0];
-                }
-
-                saveStats(newStats);
-            }, [recentGames, pinnedGames, stats, saveStats]);
+            }, [recentGames, pinnedGames]);
 
             const togglePin = useCallback((game) => {
                 const isPinned = pinnedGames.find(g => g.id === game.id);
@@ -950,7 +1107,8 @@
                 fetchArtistAlbums();
             };
 
-            const loadRecentGame = async (game) => {
+            const loadRecentGame = (game) => replacePausedGame(() => playRecentGame(game));
+            const playRecentGame = async (game) => {
                 setGameState(s => ({
                     ...s,
                     selectedArtists: game.artists,
@@ -1226,11 +1384,10 @@
                 setSearchState(s => ({ ...s, loadingSongs: true, loadingWhat: 'songs', loadingCount: albums.length, loadingId, error: '' }));
 
                 try {
-                    // One entry per song: other versions of it ("(Remastered)", live takes...) are merged into it
-                    const byKey = new Map();
+                    const allTracks = [];
                     for (const tracks of await fetchAlbumTracks(albums)) {
                         for (const track of tracks) {
-                            const song = {
+                            allTracks.push({
                                 name: track.trackName,
                                 duration: track.trackTimeMillis,
                                 trackNumber: track.trackNumber,
@@ -1240,14 +1397,10 @@
                                 releaseDate: track.releaseDate,
                                 albumDate: track.collectionReleaseDate,
                                 artwork: track.artworkUrl100
-                            };
-                            const key = songKey(song.name);
-                            if (!byKey.has(key) || betterVersion(song, byKey.get(key)) < 0) byKey.set(key, song);
+                            });
                         }
                     }
-                    const everySong = [...byKey.values()];
-                    const withoutMedleys = everySong.filter(song => !MEDLEY.test(song.name || ''));
-                    const songs = withoutMedleys.length ? withoutMedleys : everySong;
+                    const songs = poolSongs(allTracks);
 
                     if (songs.length === 0) {
                         typedWhileLoadingRef.current = null;
@@ -1264,7 +1417,8 @@
                         guesses: [],
                         stage: 'playing',
                         gameOver: false,
-                        won: false
+                        won: false,
+                        artistsCounted: false
                     }));
 
                     setShowAnswer(false);
@@ -1302,11 +1456,9 @@
             };
 
             const confirmSharedPuzzle = () => {
-                const puzzle = confirmDialog.data;
-                const newStats = { ...stats };
-                newStats.gamesPlayed++;
-                newStats.currentStreak = 0;
-                saveStats(newStats);
+                const { puzzle, artists, artistsCounted } = confirmDialog.data;
+                recordResult(artists, false, 0, artistsCounted);
+                setPausedGame(null);
                 setConfirmDialog({ isOpen: false, type: null, data: null });
                 loadSharedPuzzle(puzzle);
             };
@@ -1322,14 +1474,50 @@
                     setSearchState(s => ({ ...s, error: "That shared game link is broken or incomplete. Ask for it again, or start your own game." }));
                     return;
                 }
-                if (gameState.stage === 'playing' && !gameState.gameOver && gameState.guesses.length > 0) {
-                    setConfirmDialog({ isOpen: true, type: 'sharedPuzzle', data: puzzle, title: 'Play the Shared Game?', message: "You're partway through a game. Starting the shared one counts that game as a loss." });
+                const unfinished = gameState.stage === 'playing' && !gameState.gameOver && gameState.guesses.length > 0 ? gameState
+                    : pausedGame && pausedGame.guesses.length > 0 ? pausedGame : null;
+                if (unfinished) {
+                    setConfirmDialog({ isOpen: true, type: 'sharedPuzzle', data: { puzzle, artists: unfinished.selectedArtists, artistsCounted: !!unfinished.artistsCounted }, title: 'Play the Shared Game?', message: "You're partway through a game. Starting the shared one counts that game as a loss.", confirmLabel: 'Play Shared Game' });
                     return;
                 }
+                setPausedGame(null);
                 loadSharedPuzzle(puzzle);
             }, []);
 
-            const startGame = async () => {
+            // Starting a different game while one is unfinished asks first, and counts the unfinished one as a loss
+            const replacePausedGame = (start) => {
+                if (pausedGame && pausedGame.guesses.length > 0) {
+                    const names = pausedGame.selectedArtists.map(a => a.artistName).join(', ');
+                    setConfirmDialog({
+                        isOpen: true,
+                        type: 'replacePaused',
+                        data: start,
+                        title: 'Start a New Game?',
+                        message: `You have an unfinished game${names ? ` (${names})` : ''} with ${pausedGame.guesses.length} of ${MAX_GUESSES} guesses used. Starting a new one counts it as a loss.`,
+                        confirmLabel: 'Start New Game'
+                    });
+                    return;
+                }
+                setPausedGame(null);
+                start();
+            };
+            const confirmReplacePaused = () => {
+                const start = confirmDialog.data;
+                recordResult(pausedGame ? pausedGame.selectedArtists : [], false, 0, !!(pausedGame && pausedGame.artistsCounted));
+                setPausedGame(null);
+                setConfirmDialog({ isOpen: false, type: null, data: null });
+                start();
+            };
+            // Back to the unfinished game, just as it was left
+            const resumeGame = () => {
+                if (!pausedGame) return;
+                setGameState(s => ({ ...s, ...pausedGame, artistAlbums: {}, stage: 'playing', gameOver: false, won: false }));
+                setPausedGame(null);
+                setShowAnswer(false);
+                setCurrentGuess('');
+            };
+
+            const startGame = () => {
                 if (gameState.selectedAlbums.length === 0) {
                     clearTimeout(errorTimerRef.current);
                     setSearchState(s => ({ ...s, error: 'Pick at least one album first.' }));
@@ -1337,7 +1525,7 @@
                     return;
                 }
 
-                await loadGameConfig(gameState.selectedArtists, gameState.selectedAlbums);
+                replacePausedGame(() => loadGameConfig(gameState.selectedArtists, gameState.selectedAlbums));
             };
 
             const getHintLevel = () => {
@@ -1390,21 +1578,7 @@
                 setCurrentGuess('');
                 setIsSubmittingGuess(false);
 
-                if (gameOver) {
-                    const newStats = { ...stats };
-                    newStats.gamesPlayed++;
-
-                    if (won) {
-                        newStats.gamesWon++;
-                        newStats.currentStreak++;
-                        newStats.maxStreak = Math.max(newStats.maxStreak, newStats.currentStreak);
-                        newStats.guessDistribution[newGuesses.length - 1]++;
-                    } else {
-                        newStats.currentStreak = 0;
-                    }
-
-                    saveStats(newStats);
-                }
+                if (gameOver) recordResult(gameState.selectedArtists, won, newGuesses.length, gameState.artistsCounted);
             };
 
             const playAgain = () => {
@@ -1415,7 +1589,8 @@
                     targetSong: randomSong,
                     guesses: [],
                     gameOver: false,
-                    won: false
+                    won: false,
+                    artistsCounted: false
                 }));
                 setShowAnswer(false);
             };
@@ -1436,16 +1611,12 @@
                 setSelectedArtistTab(0);
             };
 
-            // Back during a game: free before the first guess, a loss after it (otherwise leaving would dodge one)
+            // Back during a game keeps it, like the logo and reloading do: it waits on the start screen to be resumed.
+            // (A game with no guesses yet is simply dropped; nothing about it is known.)
             const leaveGame = () => {
                 if (gameState.stage === 'playing' && !gameState.gameOver && gameState.guesses.length > 0) {
-                    setConfirmDialog({
-                        isOpen: true,
-                        type: 'leaveGame',
-                        title: 'Leave This Game?',
-                        message: "You've already started guessing, so leaving now counts as a loss."
-                    });
-                    return;
+                    const { selectedArtists, selectedAlbums, allSongs, targetSong, guesses, artistsCounted } = gameState;
+                    setPausedGame({ selectedArtists, selectedAlbums, allSongs, targetSong, guesses, artistsCounted: !!artistsCounted });
                 }
                 startOver();
             };
@@ -1481,19 +1652,11 @@
                 else if (!away && marked) history.back();
             }, [gameState.stage, historyPops]);
 
-            const confirmLeaveGame = () => {
-                const newStats = { ...stats };
-                newStats.gamesPlayed++;
-                newStats.currentStreak = 0;
-                saveStats(newStats);
-                setConfirmDialog({ isOpen: false, type: null, data: null });
-                startOver();
-            };
-
             const giveUp = () => {
                 setConfirmDialog({
                     isOpen: true,
                     type: 'giveUp',
+                    confirmLabel: 'Give Up',
                     title: 'Give Up?',
                     message: 'Are you sure you want to give up? This will count as a loss.'
                 });
@@ -1502,11 +1665,7 @@
             const confirmGiveUp = () => {
                 setShowAnswer(true);
                 setGameState(s => ({ ...s, gameOver: true }));
-
-                const newStats = { ...stats };
-                newStats.gamesPlayed++;
-                newStats.currentStreak = 0;
-                saveStats(newStats);
+                recordResult(gameState.selectedArtists, false, 0, gameState.artistsCounted);
 
                 setConfirmDialog({ isOpen: false, type: null, data: null });
             };
@@ -1612,31 +1771,6 @@
             const hintLevel = getHintLevel();
             const remainingGuesses = MAX_GUESSES - gameState.guesses.length;
 
-            // Sync state to window so the external Play Game button can read it
-            useEffect(() => {
-                window.__guesserStartGame = startGame;
-                window.__guesserStage = gameState.stage;
-                window.__guesserAlbumCount = gameState.selectedAlbums.length;
-                window.__guesserLoadingSongs = searchState.loadingSongs;
-                const btn = document.getElementById('playGameBtn');
-                const label = document.getElementById('playGameLabel');
-                if (!btn) return;
-                if (gameState.stage === 'selectAlbums') {
-                    btn.style.display = 'flex';
-                    const count = gameState.selectedAlbums.length;
-                    const loadingSongs = searchState.loadingSongs && searchState.loadingWhat === 'songs';
-                    if (label) label.textContent = loadingSongs ? 'Loading songs…' : count > 0 ? `Play Game · ${count} album${count !== 1 ? 's' : ''}` : 'Play Game · select albums first';
-                    const spinner = document.getElementById('playGameSpinner');
-                    const arrow = document.getElementById('playGameArrow');
-                    if (spinner) spinner.style.display = loadingSongs ? 'block' : 'none';
-                    if (arrow) arrow.style.display = loadingSongs ? 'none' : 'block';
-                    // Faded like every other busy or disabled button
-                    btn.style.opacity = (count === 0 || searchState.loadingSongs) ? '0.5' : '1';
-                    btn.style.cursor = (count === 0 || searchState.loadingSongs) ? (loadingSongs ? 'progress' : 'not-allowed') : 'pointer';
-                } else {
-                    btn.style.display = 'none';
-                }
-            });
 
             const displayedPinnedGames = showAllPinned ? pinnedGames : pinnedGames.slice(0, 4);
 
@@ -1680,14 +1814,14 @@
                             <button
                                 onClick={() => onLoad(game)}
                                 disabled={!!loadingId}
-                                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-sm rounded-lg transition-all"
+                                className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 disabled:hover:bg-white/10 text-white text-sm rounded-lg transition-all"
                             >
                                 {loadingId === 'game:' + game.id ? <><Loader2 className="w-4 h-4" />Loading…</> : 'Play'}
                             </button>
                             <button
                                 onClick={() => onEdit(game)}
                                 disabled={!!loadingId}
-                                className="flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white text-sm rounded-lg"
+                                className="flex items-center justify-center gap-2 px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 disabled:hover:bg-white/10 text-white text-sm rounded-lg"
                             >
                                 {loadingId === 'edit:' + game.id ? <><Loader2 className="w-4 h-4" />Loading…</> : 'Edit'}
                             </button>
@@ -1696,7 +1830,10 @@
                                     e.stopPropagation();
                                     onExpand();
                                 }}
-                                className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white text-sm rounded-lg"
+                                disabled={!!loadingId}
+                                aria-expanded={isExpanded}
+                                title={isExpanded ? 'Hide the albums' : 'Show the albums'}
+                                className="px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-50 disabled:hover:bg-white/10 text-white text-sm rounded-lg"
                             >
                                 {isExpanded ? 'Hide' : 'Show'}
                             </button>
@@ -1716,33 +1853,20 @@
             ), []);
 
             return (
-                <div className="min-h-screen bg-black relative overflow-hidden">
+                <div className="min-h-screen bg-black relative overflow-clip">
                     <AnimatedBackground colors={bgColors} />
 
                     <ConfirmDialog
                         isOpen={confirmDialog.isOpen}
-                        onConfirm={confirmDialog.type === 'giveUp' ? confirmGiveUp : confirmDialog.type === 'leaveGame' ? confirmLeaveGame : confirmDialog.type === 'sharedPuzzle' ? confirmSharedPuzzle : confirmRemoveArtist}
+                        onConfirm={confirmDialog.type === 'giveUp' ? confirmGiveUp : confirmDialog.type === 'replacePaused' ? confirmReplacePaused : confirmDialog.type === 'sharedPuzzle' ? confirmSharedPuzzle : confirmRemoveArtist}
                         onCancel={() => setConfirmDialog({ isOpen: false, type: null, data: null })}
                         title={confirmDialog.title}
                         message={confirmDialog.message}
+                        confirmLabel={confirmDialog.confirmLabel}
                     />
 
                     <div className="relative z-10">
-                        <div className="flex justify-between items-center gap-3 pt-6 px-4 sm:pt-8 sm:px-8">
-                            <a href="/" className="text-center hover:opacity-80 transition-opacity">
-                                <h1 className="text-2xl sm:text-3xl font-bold text-white drop-shadow-lg whitespace-nowrap">µsic tools</h1>
-                            </a>
-
-                            {(gameState.stage === 'playing' || gameState.gameOver) && (
-                                <button
-                                    onClick={leaveGame}
-                                    className="flex items-center gap-1.5 pl-2 pr-3 py-1.5 text-sm text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
-                                >
-                                    <ArrowLeft className="w-4 h-4" />
-                                    Back
-                                </button>
-                            )}
-                        </div>
+                        <ToolHeader onBack={gameState.stage !== 'recentGames' ? pageBack : null} />
 
                         <div className="p-4 sm:p-8 max-w-7xl mx-auto">
                             {gameState.stage === 'recentGames' && (
@@ -1821,6 +1945,28 @@
                                         {/* Right Column - Games & Search */}
                                         <div className="lg:col-span-2 order-1 lg:order-2">
                                             <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-6 shadow-2xl border border-white/10">
+                                                {pausedGame && (
+                                                    <div className="mb-6">
+                                                        <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50 mb-3">Unfinished game</h3>
+                                                        <div className="bg-white/10 rounded-xl border border-white/30 p-4 flex items-center gap-3">
+                                                            <div className="flex-1 min-w-0">
+                                                                <p className="text-white font-semibold truncate">{pausedGame.selectedArtists.map(a => a.artistName).join(', ') || 'Your game'}</p>
+                                                                <p className="text-gray-300 text-sm">
+                                                                    {pausedGame.guesses.length} of {MAX_GUESSES} guesses used · {pausedGame.allSongs.length} songs
+                                                                </p>
+                                                            </div>
+                                                            <button
+                                                                onClick={resumeGame}
+                                                                disabled={searchState.loadingSongs}
+                                                                className="flex-shrink-0 px-5 py-2.5 bg-white text-black hover:bg-gray-100 disabled:opacity-50 rounded-xl font-semibold flex items-center gap-2"
+                                                            >
+                                                                Resume
+                                                                <ChevronRight className="w-5 h-5" />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+
                                                 {pinnedGames.length > 0 && (
                                                     <div className="mb-6">
                                                         <button
@@ -2022,17 +2168,11 @@
                             )}
 
                             {gameState.stage === 'selectAlbums' && (
-                                <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-8 pb-24 shadow-2xl border border-white/10 mt-4">
+                                <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-5 sm:p-8 shadow-2xl border border-white/10 mt-4">
 
-                                    {/* Header row: back + title */}
-                                    <div className="flex items-center gap-3 mb-6">
-                                        <button onClick={backToStart} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
-                                            <ArrowLeft className="w-6 h-6 text-white" />
-                                        </button>
-                                        <div className="flex-1">
-                                            <h2 className="text-2xl font-bold text-white">Select Albums</h2>
-                                            <p className="text-gray-400 text-sm mt-0.5">Choose which albums to include in the game</p>
-                                        </div>
+                                    <div className="mb-6">
+                                        <h2 className="text-2xl font-bold text-white">Select Albums</h2>
+                                        <p className="text-gray-300 text-sm mt-1">Choose which albums to include in the game</p>
                                     </div>
 
                                     {searchState.error && (
@@ -2112,7 +2252,7 @@
                                         const allSelected = selectedFromThisTab.length === albums.length && albums.length > 0;
 
                                         return (
-                                            <div className="mb-20">
+                                            <div>
                                                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                                                     <h3 className="text-xs font-semibold uppercase tracking-wider text-white/50">{tabTitle}</h3>
                                                     <div className="flex flex-wrap gap-2">
@@ -2146,7 +2286,8 @@
                                                 {rymRatings.size > 0 && (
                                                     <p className="text-amber-300/80 text-sm mb-3">Albums you rated on RYM start ticked. Tap any album to add or remove it.</p>
                                                 )}
-                                                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+                                                {/* Same tiles as Ranker's album picker: one size of cover, as many columns as fit */}
+                                                <div className="album-picker-grid">
                                                     {albums.map((album) => {
                                                         const isSelected = gameState.selectedAlbums.find(a => a.collectionId === album.collectionId);
                                                         return (
@@ -2160,7 +2301,7 @@
                                                                     }`}
                                                             >
                                                                 {isSelected && <SelectedTick />}
-                                                                <img src={album.artworkUrl100} alt={album.collectionName} className="w-full aspect-square rounded-lg mb-2 object-cover" loading="lazy" />
+                                                                <img src={album.artworkUrl100} alt="" className="w-full aspect-square rounded-lg mb-2 object-cover bg-white/5" loading="lazy" />
                                                                 <p className="text-white font-medium text-sm text-center line-clamp-2">{album.collectionName}</p>
                                                                 <p className="text-gray-400 text-xs text-center mt-1">{releaseLabel(album)}</p>
                                                                 {rymRatings.has(album.collectionId) && (
@@ -2173,6 +2314,25 @@
                                             </div>
                                         );
                                     })()}
+
+                                    {/* Kept in view at the bottom of the screen while the albums scroll, like Ranker's Start Ranking */}
+                                    <div className="sticky bottom-4 z-20 mt-6 flex justify-center">
+                                        {(() => {
+                                            const count = gameState.selectedAlbums.length;
+                                            const loadingSongs = searchState.loadingSongs && searchState.loadingWhat === 'songs';
+                                            return (
+                                                <button
+                                                    onClick={startGame}
+                                                    disabled={count === 0 || searchState.loadingSongs}
+                                                    className="w-full sm:w-auto sm:min-w-[22rem] px-8 py-4 bg-white text-black hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white rounded-xl font-bold text-lg flex items-center justify-center gap-3 whitespace-nowrap shadow-[0_8px_32px_rgba(0,0,0,0.5)]"
+                                                >
+                                                    {loadingSongs
+                                                        ? <><Loader2 className="w-6 h-6" />Loading songs…</>
+                                                        : <>{count > 0 ? `Play Game · ${count} album${count !== 1 ? 's' : ''}` : 'Play Game · select albums first'}<ChevronRight className="w-6 h-6" /></>}
+                                                </button>
+                                            );
+                                        })()}
+                                    </div>
                                 </div>
                             )}
 
@@ -2180,14 +2340,9 @@
                                 <div className="mt-4">
                                     <div className="bg-white/5 backdrop-blur-2xl rounded-3xl p-8 shadow-2xl border border-white/10">
                                         {/* Header */}
-                                        <div className="flex items-center gap-3 mb-6">
-                                            <button onClick={() => setGameState(s => ({ ...s, stage: 'selectAlbums' }))} aria-label="Back" className="p-2 hover:bg-white/10 rounded-lg transition-colors">
-                                                <ArrowLeft className="w-6 h-6 text-white" />
-                                            </button>
-                                            <div className="flex-1">
-                                                <h2 className="text-2xl font-bold text-white">Add Another Artist</h2>
-                                                <p className="text-gray-300 text-sm mt-1">Search for an artist to add to your game</p>
-                                            </div>
+                                        <div className="mb-6">
+                                            <h2 className="text-2xl font-bold text-white">Add Another Artist</h2>
+                                            <p className="text-gray-300 text-sm mt-1">Search for an artist to add to your game</p>
                                         </div>
 
                                         {/* Currently added artists chips */}
@@ -2357,7 +2512,7 @@
                                                     <div className="absolute top-full left-0 right-0 mt-2 bg-neutral-900/95 backdrop-blur-xl border border-white/15 rounded-xl px-6 py-4 z-20 text-white/60 text-sm">
                                                         {guessedMatch
                                                             ? <>You've already guessed "{guessedMatch.name}".</>
-                                                            : <>No songs match "{currentGuess.trim()}". Try the start of a word in the title.</>}
+                                                            : <>No songs match "{currentGuess.trim()}". Check the spelling, or try fewer words.</>}
                                                     </div>
                                                 )}
 
@@ -2468,6 +2623,8 @@
 
                                         {gameState.guesses.length > 0 && (
                                             <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 pt-1 text-xs text-white/70">
+                                                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-500/80 flex-shrink-0" aria-hidden="true" />Exact match</span>
+                                                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-yellow-500/80 flex-shrink-0" aria-hidden="true" />Close: within 30 seconds, a year or 2 tracks</span>
                                                 <span className="flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" />The answer is longer, newer or a later track</span>
                                                 <span className="flex items-center gap-1"><TrendingDown className="w-3.5 h-3.5" />shorter, older or an earlier track</span>
                                             </div>
@@ -2485,34 +2642,6 @@
 
         ReactDOM.render(<GuesserMode />, document.getElementById('root'));
     </script>
-    <!-- Play Game Button (shown only on selectAlbums stage, truly fixed to viewport) -->
-    <button id="playGameBtn"
-        onclick="if(window.__guesserAlbumCount > 0 && !window.__guesserLoadingSongs) window.__guesserStartGame();"
-        style="display:none; position:fixed; bottom:1.5rem; left:50%; transform:translateX(-50%); z-index:40;
-               background:rgba(255,255,255,0.95); color:#000; border:1px solid rgba(255,255,255,0.3);
-               backdrop-filter:blur(20px); box-shadow:0 8px 32px rgba(0,0,0,0.5);
-               padding:1rem 3.5rem; border-radius:1rem; font-size:1.125rem; font-weight:700;
-               align-items:center; gap:0.75rem; white-space:nowrap;
-               transition:transform 0.2s, opacity 0.2s;">
-        <svg id="playGameSpinner" class="animate-spin" style="display:none;width:1.5rem;height:1.5rem;flex-shrink:0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-width="2" d="M21 12a9 9 0 1 1-6.219-8.56"/>
-        </svg>
-        <span id="playGameLabel">Play Game</span>
-        <svg id="playGameArrow" style="width:1.5rem;height:1.5rem;flex-shrink:0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-        </svg>
-    </button>
-
-    <!-- Help Button -->
-    <button id="helpBtn" aria-label="Help" title="Help"
-        onclick="document.getElementById('helpModal').classList.remove('hidden'); document.body.style.overflow='hidden'; window.openHelpInit('helpModal','helpSearch');"
-        class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
-        style="background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(20px); box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
-        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
-    </button>
 
     <!-- Help Modal -->
     <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -2573,7 +2702,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list matches the start of words in the title, and an exact title always comes first. Different versions of a song (remasters, live takes) count as one song. Songs you've already guessed won't show up again.">Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list matches the start of words in the title, and an exact title always comes first. Different versions of a song (remasters, live takes) count as one song. Songs you've already guessed won't show up again.</p><p data-help-text="You get 6 guesses. If you're completely stuck, Give Up shows you the answer. A game in progress is saved, so reloading the page picks it up where you left off. Leaving with Back after your first guess counts as a loss.">You get 6 guesses. If you're completely stuck, Give Up shows you the answer. A game in progress is saved, so reloading the page picks it up where you left off. Leaving with Back after your first guess counts as a loss.</p>
+                                <p data-help-text="Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list finds part of a title too, and forgives a typo or two, with an exact title always first. Different versions of a song (remasters, live takes, remixes) count as one song, and medleys are left out. Songs you've already guessed won't show up again.">Start typing a song name and pick it from the list, either by clicking or with the arrow keys and Enter. The list finds part of a title too, and forgives a typo or two, with an exact title always first. Different versions of a song (remasters, live takes, remixes) count as one song, and medleys are left out. Songs you've already guessed won't show up again.</p><p data-help-text="You get 6 guesses. If you're completely stuck, Give Up shows you the answer and counts as a loss. Leaving never ends a game: Back, the µsic tools logo and reloading all keep it, and it waits under Unfinished game until you resume it. Starting a different game while one is unfinished asks first, and counts the unfinished one as a loss.">You get 6 guesses. If you're completely stuck, Give Up shows you the answer and counts as a loss. Leaving never ends a game: Back, the µsic tools logo and reloading all keep it, and it waits under Unfinished game until you resume it. Starting a different game while one is unfinished asks first, and counts the unfinished one as a loss.</p>
                             </div>
                         </div>
                         <div data-help-section="clues" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -2621,7 +2750,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most.">Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most.</p>
+                                <p data-help-text="Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most. A game counts once it's over, not when it starts.">Your wins, losses, current streak and best streak are saved in your browser, along with the artist you've played the most. A game counts once it's over, not when it starts.</p>
                             </div>
                         </div>
                         <div data-help-section="shortcuts" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">

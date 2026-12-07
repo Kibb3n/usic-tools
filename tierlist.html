@@ -342,8 +342,8 @@
         /* Sidebar */
         .sidebar-panel {
             position: sticky;
-            top: 1rem;
-            max-height: calc(100vh - 73px);
+            top: 5rem; /* below the sticky header */
+            max-height: calc(100vh - 6rem);
             display: flex;
             flex-direction: column;
         }
@@ -443,24 +443,9 @@
             position: relative;
         }
 
-        /* Main content area scrollable */
+        /* The tier list scrolls with the page, so there's only ever one scrollbar */
         .main-content {
-            overflow-y: auto;
-            max-height: calc(100vh - 57px);
             min-width: 0;
-        }
-
-        .main-content::-webkit-scrollbar {
-            width: 6px;
-        }
-
-        .main-content::-webkit-scrollbar-track {
-            background: transparent;
-        }
-
-        .main-content::-webkit-scrollbar-thumb {
-            background: rgba(255, 255, 255, 0.15);
-            border-radius: 3px;
         }
 
         /* Prevent tier rows from clipping tiles */
@@ -702,6 +687,58 @@
 
         const TIER_COLORS = { S: '#ff7f7f', A: '#ffbf7f', B: '#ffdf7f', C: '#ffff7f', D: '#bfff7f', E: '#7fff7f', F: '#7fbfff' };
         const DEFAULT_TIERS = ['S', 'A', 'B', 'C', 'D', 'E', 'F'];
+        // Year boxes take digits only, at most 4 ("abc99999" becomes "9999")
+        const yearInput = (v) => String(v || '').replace(/\D/g, '').slice(0, 4);
+        // Phones show this many search results, then a Show More button
+        const RESULTS_ON_PHONE = 8;
+
+        // ── Shared page header ── the same in guesser.html, ranker.html, topsters.html and tierlist.html; keep the copies identical ──
+        // The logo, then on the right Back (when there's a step to go back to), the tool's own buttons and Help. The buttons stay together: beside the logo when they fit, on their own row below it when they don't.
+        // Toolbar buttons all use TOOLBAR_BTN (icon and label; the label hides on phones) or TOOLBAR_ICON_BTN (icon only).
+        const TOOLBAR_BTN = 'h-10 px-3 lg:px-4 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
+        const TOOLBAR_ICON_BTN = 'h-10 w-10 flex-shrink-0 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/10';
+        const openHelp = () => {
+            const modal = document.getElementById('helpModal');
+            if (!modal) return;
+            modal.classList.remove('hidden');
+            document.body.style.overflow = 'hidden';
+            if (window.openHelpInit) window.openHelpInit('helpModal', 'helpSearch');
+        };
+        function ToolHeader({ onBack, children }) {
+            // Stays at the top while scrolling when it's one row. When the buttons wrap onto more rows (phones, with a
+            // lot of buttons) it scrolls away instead, so it doesn't take up a big part of a small screen.
+            const headerRef = React.useRef(null);
+            const [wrapped, setWrapped] = React.useState(false);
+            React.useEffect(() => {
+                const el = headerRef.current;
+                if (!el || !window.ResizeObserver) return;
+                const observer = new ResizeObserver(() => setWrapped(el.offsetHeight > 72));
+                observer.observe(el);
+                return () => observer.disconnect();
+            }, []);
+            return (
+                <header ref={headerRef} className={`${wrapped ? 'relative' : 'sticky'} top-0 z-30 bg-black/30 backdrop-blur-md border-b border-white/5`}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-h-[4rem] py-3 px-4 md:px-8">
+                        <a href="/" className="flex-shrink-0 hover:opacity-80 transition-opacity">
+                            <h1 className="text-2xl md:text-3xl font-bold text-white drop-shadow-lg whitespace-nowrap">µsic tools</h1>
+                        </a>
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                            {onBack && (
+                                <button onClick={onBack} className={TOOLBAR_BTN} aria-label="Back">
+                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                                    <span className="hidden sm:inline">Back</span>
+                                </button>
+                            )}
+                            {children}
+                            <button onClick={openHelp} className={TOOLBAR_ICON_BTN} aria-label="Help" title="Help">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                            </button>
+                        </div>
+                    </div>
+                </header>
+            );
+        }
+        // ── end shared page header ───────────────────────────────────────────────────
 
         function AnimatedBackground({ colors, hasItems }) {
             return (
@@ -802,6 +839,8 @@
             const [history, setHistory] = useState([]);
             const [historyIndex, setHistoryIndex] = useState(-1);
             const [undoToast, setUndoToast] = useState(null);
+            const [toastKind, setToastKind] = useState('done');
+            const [showAllResults, setShowAllResults] = useState(false);
             const [bulkMoveFrom, setBulkMoveFrom] = useState('');
             const [bulkMoveTo, setBulkMoveTo] = useState('');
             const [showReorderButtons, setShowReorderButtons] = useState(false);
@@ -1007,6 +1046,7 @@
                     return;
                 }
                 if (!t.active) return;
+                t.moved = true;
 
                 const touch = e.touches[0];
                 const ghost = document.getElementById('touch-drag-ghost');
@@ -1069,8 +1109,9 @@
                 if (t.lastTarget) { t.lastTarget.classList.remove('drag-over'); t.lastTarget = null; }
                 if (t.sourceEl) { t.sourceEl.style.opacity = ''; t.sourceEl.style.transform = ''; t.sourceEl = null; }
 
-                const dropEl = getTouchDropTarget(touch.clientX, touch.clientY);
+                const dropEl = t.moved ? getTouchDropTarget(touch.clientX, touch.clientY) : null;
                 const toTier = dropEl ? dropEl.getAttribute('data-touch-tier') : null;
+                t.moved = false;
 
                 setDragOverTier(null);
                 setDropInsertIndex(null);
@@ -1502,7 +1543,7 @@
                     const seen = new Map(); const unique = [];
                     for (const a of all) { const k = `${normalizeString(a.title)}|||${normalizeString(a.artist)}`; if (!seen.has(k)) { seen.set(k, true); unique.push(a); } }
                     // Best first: titles matching what was typed, by the artist asked for first, then the closest
-                    // title, then the most popular and newest. Other albums by that artist come after.
+                    // title, then the most popular. Other albums by that artist come after.
                     const qn = normalizeString(searchQuery);
                     const an = normalizeString(artistFilter);
                     const artistRank = (a) => {
@@ -1511,8 +1552,11 @@
                         return n === an ? 0 : (n.includes(an) || an.includes(n)) && n ? 1 : 2;
                     };
                     const titleRank = (a) => { const n = normalizeString(a.title || ''); return n === qn ? 0 : n.startsWith(qn) ? 1 : n.includes(qn) ? 2 : 3; };
+                    // Ties keep Apple's order, which puts the well-known album first (Radiohead's Kid A, not a
+                    // newer one with the same name). Newest-first used to put the obscure ones on top.
+                    unique.forEach((a, i) => { a.order = i; });
                     const sorted = unique.sort((a, b) => (titleRank(a) > 2) - (titleRank(b) > 2) || artistRank(a) - artistRank(b)
-                        || titleRank(a) - titleRank(b) || b.popularityScore - a.popularityScore || (b.year || 0) - (a.year || 0));
+                        || titleRank(a) - titleRank(b) || b.popularityScore - a.popularityScore || a.order - b.order);
                     setSearchResults(sorted.slice(0, 40));
                     if (!sorted.length) setSearchNotice(`No albums found for "${term}". Check the spelling, or try fewer words.`);
                 } catch (e) {
@@ -1769,7 +1813,8 @@
             }, [saveToHistory]);
 
             // Says what happened, since Unranked is often out of view
-            const showToast = useCallback((text) => {
+            const showToast = useCallback((text, kind = 'done') => {
+                setToastKind(kind);
                 setUndoToast(text);
                 clearTimeout(window.__tierToastTimer);
                 window.__tierToastTimer = setTimeout(() => setUndoToast(null), 2500);
@@ -1779,7 +1824,7 @@
                 // Don't add duplicates
                 const already = Object.values(tiers).flat().some(i => i.id === item.id);
                 if (already) {
-                    showToast(`"${item.title}" is already in your tier list`);
+                    showToast(`"${item.title}" is already in your tier list`, 'info');
                     return;
                 }
                 setTiers(prev => {
@@ -1794,6 +1839,15 @@
 
             // Items already on the board, so their + buttons can show a tick
             const placedIds = useMemo(() => new Set(Object.values(tiers).flat().map(i => i.id)), [tiers]);
+
+            // Search results: a long list on a phone is cut to RESULTS_ON_PHONE until Show More
+            useEffect(() => { setShowAllResults(false); }, [searchResults, artistAlbums]);
+            const capResults = (list) => (isNarrow && !showAllResults) ? list.slice(0, RESULTS_ON_PHONE) : list;
+            const moreResultsButton = (total) => (isNarrow && !showAllResults && total > RESULTS_ON_PHONE) ? (
+                <button onClick={() => setShowAllResults(true)} className="w-full py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 text-sm font-medium transition-colors">
+                    Show {total - RESULTS_ON_PHONE} More
+                </button>
+            ) : null;
 
             const moveItemLeft = useCallback((tier, itemId) => {
                 setTiers(prev => {
@@ -2245,12 +2299,13 @@
             // sidebarCollapsed=false → full sidebar (320px)
             // sidebarCollapsed=true, unrankedInSidebar=true → left col shows unranked (320px)
             // sidebarCollapsed=true, unrankedInSidebar=false → narrow strip (48px)
-            const showFullSidebar = !sidebarCollapsed;
-            const showUnrankedLeft = sidebarCollapsed && unrankedInSidebar;
-            const showNarrowStrip = sidebarCollapsed && !unrankedInSidebar;
+            // Phones always get the full sidebar, stacked above the tier list
+            const showFullSidebar = !sidebarCollapsed || isNarrow;
+            const showUnrankedLeft = sidebarCollapsed && unrankedInSidebar && !isNarrow;
+            const showNarrowStrip = sidebarCollapsed && !unrankedInSidebar && !isNarrow;
 
             return (
-                <div className="min-h-screen bg-black relative overflow-hidden">
+                <div className="min-h-screen bg-black relative overflow-clip">
                     <AnimatedBackground colors={bgColors} hasItems={bgHasItems} />
 
                     {undoToast && (
@@ -2258,7 +2313,9 @@
                             <div className="bg-gray-900 border border-white/20 rounded-lg px-4 py-2 shadow-2xl flex items-center gap-2">
                                 {undoToast === 'Undone' || undoToast === 'Redone'
                                     ? <RotateCcw className="w-4 h-4 text-green-400" />
-                                    : <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>}
+                                    : toastKind === 'info'
+                                        ? <svg className="w-4 h-4 text-white/60 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                                        : <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>}
                                 <span className="text-white text-sm">{undoToast}</span>
                             </div>
                         </div>
@@ -2378,27 +2435,21 @@
 
                     {/* Top bar */}
                     <div className="relative z-10">
-                        <div className="flex flex-wrap justify-between items-center gap-3 py-4 px-4 md:px-8 sticky top-0 z-20 bg-black/30 backdrop-blur-md border-b border-white/5">
-                            <div className="flex items-center gap-4">
-                                <a href="/" className="hover:opacity-80 transition-opacity">
-                                    <h1 className="text-2xl md:text-3xl font-bold text-white drop-shadow-lg">µsic tools</h1>
-                                </a>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <ToolHeader>
                                 {/* ── Charts Dropdown ── */}
-                                <div className="relative" ref={chartsMenuRef}>
+                                <div className="sm:relative" ref={chartsMenuRef}>
                                     <button
                                         onClick={() => setShowChartsMenu(v => !v)}
                                         aria-label={`Your tier lists (open: ${charts[currentChartId]?.name || "none"})`}
                                         aria-expanded={showChartsMenu}
-                                        className={`px-2.5 sm:px-3 md:px-4 py-2 text-white rounded-lg border flex items-center gap-2 transition-colors ${showChartsMenu ? 'bg-white/20 border-white/30' : 'bg-white/10 hover:bg-white/20 border-white/20'}`}
+                                        className={`${TOOLBAR_BTN} ${showChartsMenu ? '!bg-white/20 !border-white/30' : ''}`}
                                     >
                                         <Layers className="w-4 h-4" />
-                                        <span className="hidden sm:inline text-sm font-medium max-w-[120px] truncate">{charts[currentChartId]?.name || 'Lists'}</span>
+                                        <span className="hidden sm:inline max-w-[120px] truncate">{charts[currentChartId]?.name || 'Lists'}</span>
                                         <ChevronDown className={`w-3 h-3 transition-transform ${showChartsMenu ? 'rotate-180' : ''}`} />
                                     </button>
                                     {showChartsMenu && (
-                                        <div className="absolute top-full mt-2 left-0 w-72 rounded-2xl shadow-2xl overflow-hidden z-50" style={{background:'#1a1a1a', border:'1px solid rgba(255,255,255,0.12)'}}>
+                                        <div className="absolute inset-x-4 top-full mt-2 sm:inset-x-auto sm:left-0 sm:w-72 rounded-2xl shadow-2xl overflow-hidden z-50" style={{background:'#1a1a1a', border:'1px solid rgba(255,255,255,0.12)'}}>
                                             <div className="px-4 pt-3.5 pb-3 flex items-center justify-between" style={{borderBottom:'1px solid rgba(255,255,255,0.08)'}}>
                                                 <span className="text-white/40 text-xs font-semibold uppercase tracking-wider">Your Lists</span>
                                                 <button onClick={() => { createNewChart(); setShowChartsMenu(false); }} className="px-2.5 py-1 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors" style={{background:'rgba(255,255,255,0.1)', border:'1px solid rgba(255,255,255,0.12)'}} onMouseEnter={e => e.currentTarget.style.background='rgba(255,255,255,0.18)'} onMouseLeave={e => e.currentTarget.style.background='rgba(255,255,255,0.1)'}>
@@ -2462,47 +2513,39 @@
                                     )}
                                 </div>
 
-                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
-
-                                <button onClick={undo} disabled={historyIndex <= 0} aria-label="Undo" className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Undo (Ctrl+Z)">
+                                <button onClick={undo} disabled={historyIndex <= 0} aria-label="Undo" className={TOOLBAR_ICON_BTN} title="Undo (Ctrl+Z)">
                                     <RotateCcw className="w-4 h-4" />
                                 </button>
-                                <button onClick={redo} disabled={historyIndex >= history.length - 1} aria-label="Redo" className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" title="Redo">
+                                <button onClick={redo} disabled={historyIndex >= history.length - 1} aria-label="Redo" className={TOOLBAR_ICON_BTN} title="Redo (Ctrl+Y)">
                                     <RotateCcw className="w-4 h-4 transform scale-x-[-1]" />
                                 </button>
-
-                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
-
                                 <div className={`mode-switch ${songsMode ? 'songs' : ''} ${switchReady ? 'ready' : ''}`} onClick={toggleSongsMode} role="switch" aria-checked={songsMode} aria-label="Songs mode" tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSongsMode(); } }}>
                                     <div className="mode-switch-slider"></div>
                                     <span className="mode-label left">Albums</span>
                                     <span className="mode-label right">Songs</span>
                                 </div>
-
-                                <div className="hidden sm:block h-6 w-px bg-white/10 mx-1"></div>
-
-                                <button onClick={exportAsImage} aria-label="Save as image" className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors" title="Save as Image">
-                                    <Photo className="w-4 h-4" /><span className="hidden sm:inline">Image</span>
+                                {/* Labels only on wide screens: with the Albums / Songs switch this toolbar is the widest */}
+                                <button onClick={exportAsImage} aria-label="Save as image" className={TOOLBAR_BTN} title="Save as Image">
+                                    <Photo className="w-4 h-4" /><span className="hidden xl:inline">Image</span>
                                 </button>
-                                <button onClick={exportData} aria-label="Export" className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 transition-colors" title="Export data">
-                                    <Upload className="w-4 h-4" /><span className="hidden sm:inline">Export</span>
+                                <button onClick={exportData} aria-label="Export" className={TOOLBAR_BTN} title="Export data">
+                                    <Upload className="w-4 h-4" /><span className="hidden xl:inline">Export</span>
                                 </button>
-                                <label className="px-2.5 sm:px-3 md:px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg border border-white/20 flex items-center gap-2 cursor-pointer transition-colors" title="Import data">
-                                    <Download className="w-4 h-4" /><span className="hidden sm:inline">Import</span>
+                                <label className={`${TOOLBAR_BTN} cursor-pointer focus-within:ring-2 focus-within:ring-white/60`} title="Import data">
+                                    <Download className="w-4 h-4" /><span className="hidden xl:inline">Import</span>
                                     <input type="file" accept=".json" onChange={importData} className="sr-only" aria-label="Import a tier list file" />
                                 </label>
-                                <button onClick={() => setShowConfirm(true)} aria-label="Clear" className="px-2.5 sm:px-3 md:px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-white rounded-lg border border-red-500/50 flex items-center gap-2 transition-colors">
-                                    <Trash className="w-4 h-4" /><span className="hidden sm:inline">Clear</span>
+                                <button onClick={() => setShowConfirm(true)} aria-label="Clear" className="h-10 px-3 lg:px-4 flex-shrink-0 bg-red-500/20 hover:bg-red-500/30 text-white rounded-lg border border-red-500/50 flex items-center gap-2 text-sm font-medium whitespace-nowrap transition-colors" title="Clear the list">
+                                    <Trash className="w-4 h-4" /><span className="hidden xl:inline">Clear</span>
                                 </button>
-                            </div>
-                        </div>
+                        </ToolHeader>
 
                         {/* Main layout */}
-                        <div className="px-4 md:px-6 pb-0">
+                        <div className="px-4 md:px-8 pt-6 pb-10">
                             <div className="grid gap-4 md:gap-5 transition-none" style={{ gridTemplateColumns: isNarrow ? 'minmax(0, 1fr)' : (showFullSidebar || showUnrankedLeft) ? `${sidebarWidth}px minmax(0, 1fr)` : '48px minmax(0, 1fr)' }}>
 
-                                {/* ── LEFT SIDEBAR ── (below the tier list on phones, so the tier list is what you see first) */}
-                                <div className="sidebar-wrapper" style={isNarrow ? { order: 2 } : undefined}>
+                                {/* ── LEFT SIDEBAR ── (above the tier list on phones, so search comes first) */}
+                                <div className="sidebar-wrapper">
                                     <div className="sidebar-panel space-y-3">
                                         {/* Resize handle — only shown when sidebar is expanded */}
                                         {(showFullSidebar || showUnrankedLeft) && (
@@ -2557,7 +2600,7 @@
 
                                             {/* ── SEARCH TAB ── */}
                                             {sidebarTab === 'search' && (
-                                                <div className="bg-white/5 backdrop-blur-sm rounded-2xl shadow-2xl border border-white/10 flex flex-col sidebar-scroll" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+                                                <div className="bg-white/5 backdrop-blur-sm rounded-2xl shadow-2xl border border-white/10 flex flex-col sidebar-scroll">
                                                     <div className="flex-none p-4 pb-3 space-y-3">
                                                         <p className="text-white/40 text-[10px] font-semibold uppercase tracking-widest">{songsMode ? 'Song Search' : 'Search'}</p>
 
@@ -2587,7 +2630,7 @@
                                                                 <input type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} onKeyPress={e => e.key === 'Enter' && searchAlbums()} placeholder="Album name..." className="w-full px-4 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50" />
                                                                 <div className="flex gap-2">
                                                                     <input type="text" value={searchArtistFilter} onChange={e => setSearchArtistFilter(e.target.value)} onKeyPress={e => e.key === 'Enter' && searchAlbums()} placeholder="Artist (optional)" className="flex-[2] min-w-0 px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50 text-sm" />
-                                                                    <input type="text" value={searchYearFilter} onChange={e => setSearchYearFilter(e.target.value)} onKeyPress={e => e.key === 'Enter' && searchAlbums()} placeholder="Year" className="flex-1 min-w-0 px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50 text-sm" maxLength={4} />
+                                                                    <input type="text" inputMode="numeric" value={searchYearFilter} onChange={e => setSearchYearFilter(yearInput(e.target.value))} onKeyPress={e => e.key === 'Enter' && searchAlbums()} placeholder="Year" aria-label="Year (optional)" className="flex-1 min-w-0 px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-white/50 text-sm" />
                                                                 </div>
                                                                 <button onClick={searchAlbums} disabled={loading} className="w-full px-4 py-2 bg-white text-black font-bold rounded-lg hover:bg-gray-100 disabled:opacity-50 transition-colors">
                                                                     {loading ? <span className="flex items-center justify-center gap-2"><Loader2 className="w-4 h-4" />Searching…</span> : 'Search'}
@@ -2608,10 +2651,10 @@
                                                     </div>
 
                                                     {/* Results */}
-                                                    <div className="flex-1 overflow-y-auto px-4 pb-4 space-y-2">
+                                                    <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-4 space-y-2">
 
                                                         {/* Album results — Albums tab */}
-                                                        {!selectedAlbum && !advancedSearchMode && searchResults.map(album => (
+                                                        {!selectedAlbum && !advancedSearchMode && capResults(searchResults).map(album => (
                                                             songsMode ? (
                                                                 /* Songs mode: click to drill into track list */
                                                                 <button key={album.id} onClick={() => selectAlbumAndLoadSongs(album)}
@@ -2643,6 +2686,7 @@
                                                                 </div>
                                                             )
                                                         ))}
+                                                        {!selectedAlbum && !advancedSearchMode && moreResultsButton(searchResults.length)}
 
                                                         {/* Artist suggestions */}
                                                         {advancedSearchMode && !selectedArtist && artistSuggestions.map(artist => (
@@ -2656,8 +2700,9 @@
 
                                                         {/* Artist albums */}
                                                         {advancedSearchMode && selectedArtist && !loadingArtist && !selectedAlbum && (
+                                                            <>
                                                             <div className="grid grid-cols-2 gap-2">
-                                                                {artistAlbums.map(album => (
+                                                                {capResults(artistAlbums).map(album => (
                                                                     songsMode ? (
                                                                         /* Songs mode: click to drill into tracks */
                                                                         <button key={album.id} onClick={() => selectAlbumAndLoadSongs(album)}
@@ -2685,6 +2730,8 @@
                                                                     )
                                                                 ))}
                                                             </div>
+                                                            {moreResultsButton(artistAlbums.length)}
+                                                            </>
                                                         )}
 
                                                         {/* Song list — only reachable in songs mode */}
@@ -2734,7 +2781,7 @@
 
                                             {/* ── TIERS TAB (bulk move + row editor) ── */}
                                             {sidebarTab === 'tiers' && (
-                                                <div className="bg-white/5 backdrop-blur-2xl rounded-2xl shadow-2xl border border-white/10 overflow-y-auto sidebar-scroll space-y-5 p-4" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+                                                <div className="bg-white/5 backdrop-blur-2xl rounded-2xl shadow-2xl border border-white/10 overflow-y-auto sidebar-scroll space-y-5 p-4">
 
                                                     {/* Bulk Move */}
                                                     <div>
@@ -2797,7 +2844,7 @@
 
                                             {/* ── OPTIONS TAB ── */}
                                             {sidebarTab === 'options' && (
-                                                <div className="bg-white/5 backdrop-blur-2xl rounded-2xl shadow-2xl border border-white/10 overflow-y-auto sidebar-scroll space-y-5 p-4" style={{ maxHeight: 'calc(100vh - 180px)' }}>
+                                                <div className="bg-white/5 backdrop-blur-2xl rounded-2xl shadow-2xl border border-white/10 overflow-y-auto sidebar-scroll space-y-5 p-4">
 
                                                     {/* Title */}
                                                     <div>
@@ -2844,8 +2891,8 @@
                                                 </div>
                                             )}
 
-                                            {/* Bottom buttons */}
-                                            <div className="flex gap-2">
+                                            {/* Bottom buttons (desktop only: on a phone the sidebar is just the top of the page) */}
+                                            {!isNarrow && <div className="flex gap-2">
                                                 <button
                                                     onClick={() => { setSidebarCollapsed(true); setUnrankedInSidebar(true); }}
                                                     className="flex-1 py-2 bg-white/5 hover:bg-white/10 text-white/50 hover:text-white rounded-xl border border-white/10 flex items-center justify-center gap-2 text-xs transition-all"
@@ -2860,7 +2907,7 @@
                                                 >
                                                     <ChevronLeft className="w-3 h-3" />Hide sidebar
                                                 </button>
-                                            </div>
+                                            </div>}
                                         </>)}
                                     </div>
                                 </div>{/* end sidebar-wrapper */}
@@ -2918,17 +2965,6 @@
         ReactDOM.render(<TierListApp />, document.getElementById('root'));
     </script>
 
-    <!-- Help Button -->
-    <button id="helpBtn" aria-label="Help" title="Help"
-        onclick="document.getElementById('helpModal').classList.remove('hidden');document.body.style.overflow='hidden';window.openHelpInit('helpModal','helpSearch');"
-        class="fixed bottom-3 right-3 sm:bottom-6 sm:right-6 w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-full z-40 transition duration-200 hover:brightness-150 active:scale-95"
-        style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);backdrop-filter:blur(20px);box-shadow:0 4px 20px rgba(0,0,0,0.3);">
-        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
-    </button>
-
     <!-- Help Modal -->
     <div id="helpModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
         style="background:rgba(0,0,0,0.8);backdrop-filter:blur(8px);"
@@ -2976,7 +3012,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist if you want to narrow it down. Results come from Last.fm and iTunes, with duplicates merged."><strong>Search:</strong> type an album name, plus the artist if you want to narrow it down. Results come from Last.fm and iTunes, with duplicates merged.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's whole discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's whole discography.</p><p data-help-text="<strong>Albums or songs:</strong> the Albums / Songs switch at the top decides whether you're ranking whole albums or individual tracks."><strong>Albums or songs:</strong> the Albums / Songs switch at the top decides whether you're ranking whole albums or individual tracks.</p><p data-help-text="Click a result to add it to Unranked, then drag it into a tier. The + tile in Unranked makes a custom tile with your own text and colour.">Click a result to add it to Unranked, then drag it into a tier. The + tile in Unranked makes a custom tile with your own text and colour.</p>
+                                <p data-help-text="<strong>Search:</strong> type an album name, plus the artist if you want to narrow it down. Results come from Last.fm and iTunes, with duplicates merged."><strong>Search:</strong> type an album name, plus the artist if you want to narrow it down. Results come from Last.fm and iTunes, with duplicates merged.</p><p data-help-text="<strong>Artists:</strong> switch to the Artists tab to browse someone's whole discography."><strong>Artists:</strong> switch to the Artists tab to browse someone's whole discography.</p><p data-help-text="<strong>Albums or songs:</strong> the Albums / Songs switch at the top decides whether you're ranking whole albums or individual tracks."><strong>Albums or songs:</strong> the Albums / Songs switch at the top decides whether you're ranking whole albums or individual tracks.</p><p data-help-text="Press + on a result to add it to Unranked, or drag it straight into a tier. The + tile in Unranked makes a custom tile with your own text and colour.">Press + on a result to add it to Unranked, or drag it straight into a tier. The + tile in Unranked makes a custom tile with your own text and colour.</p>
                             </div>
                         </div>
                         <div data-help-section="tierstab" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
@@ -3000,7 +3036,7 @@
                                 <svg class="help-chevron w-4 h-4 text-white/40 transition-transform flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                             </div>
                             <div class="help-section-body px-4 py-3 space-y-2 text-sm text-gray-300">
-                                <p data-help-text="<strong>Title:</strong> rename the list. The title shows at the top of the exported image."><strong>Title:</strong> rename the list. The title shows at the top of the exported image.</p><p data-help-text="<strong>Show reorder buttons:</strong> adds arrows to each tile so you can nudge it left or right without dragging."><strong>Show reorder buttons:</strong> adds arrows to each tile so you can nudge it left or right without dragging.</p><p data-help-text="<strong>Move unranked:</strong> moves the Unranked pool into the sidebar, which helps with big lists."><strong>Move unranked:</strong> moves the Unranked pool into the sidebar, which helps with big lists.</p><p data-help-text="<strong>Hide sidebar:</strong> gives the tier list the full width. You can also drag the sidebar's edge to resize it."><strong>Hide sidebar:</strong> gives the tier list the full width. You can also drag the sidebar's edge to resize it.</p>
+                                <p data-help-text="<strong>Title:</strong> rename the list. The title shows at the top of the exported image."><strong>Title:</strong> rename the list. The title shows at the top of the exported image.</p><p data-help-text="<strong>Show reorder buttons:</strong> adds arrows to each tile so you can nudge it left or right without dragging."><strong>Show reorder buttons:</strong> adds arrows to each tile so you can nudge it left or right without dragging.</p><p data-help-text="<strong>Move unranked:</strong> moves the Unranked pool into the sidebar, which helps with big lists. Not on phones, where the sidebar sits above the tier list."><strong>Move unranked:</strong> moves the Unranked pool into the sidebar, which helps with big lists. Not on phones, where the sidebar sits above the tier list.</p><p data-help-text="<strong>Hide sidebar:</strong> gives the tier list the full width (not on phones). You can also drag the sidebar's edge to resize it."><strong>Hide sidebar:</strong> gives the tier list the full width (not on phones). You can also drag the sidebar's edge to resize it.</p>
                             </div>
                         </div>
                         <div data-help-section="dragging" class="rounded-xl overflow-hidden" style="border:1px solid rgba(255,255,255,0.08);">
